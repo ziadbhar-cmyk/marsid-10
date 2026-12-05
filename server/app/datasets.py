@@ -59,6 +59,8 @@ DATASETS = {
             "doc_no": ("doc", "رقم المستند", False),
             "account": ("branch", "الخزينة / المصرف", True),
             "description": ("item", "البيان", False),
+            "category": ("channel", "نوع الحركة (تحصيل، دفع مورد، مصروف، سلفة، تحويل)", False),
+            "party": ("party", "الطرف (زبون / مورد / موظف)", False),
             "amount_in": ("amount", "مقبوضات", False),
             "amount_out": ("amount2", "مدفوعات", False),
         },

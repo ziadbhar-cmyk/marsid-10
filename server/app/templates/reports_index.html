@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}التقارير — {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="top">
+  <div><h1><i class="bi bi-file-earmark-bar-graph"></i> مركز التقارير والتصدير</h1>
+  <div class="sub">{% if g %}{{ g.name }} · {{ sc.period_text }}{% else %}أنشئ مجموعة تقارير أولاً{% endif %}</div></div>
+  <div class="d-flex gap-2 flex-wrap">
+    {% for gg in groups %}<a href="/reports?g={{ gg.id }}" class="btn btn-sm {{ 'btn-brand' if g and gg.id == g.id else 'btn-outline-secondary' }}">{{ gg.name }}</a>{% endfor %}
+    <a href="/reports/setup{% if g %}?g={{ g.id }}{% endif %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-sliders"></i> إعداد المجموعة</a>
+    <a href="/reports/setup?new=1" class="btn btn-sm btn-outline-secondary"><i class="bi bi-plus"></i> مجموعة جديدة</a>
+  </div>
+</div>
+{% if not g %}
+<div class="card"><div class="empty">
+  <p>مجموعة التقارير تجمع منظومة أو أكثر في تقرير واحد (مثلاً شركة بان = المحل + المخزن).</p>
+  <a href="/reports/setup?new=1" class="btn btn-brand">إنشاء مجموعة</a></div></div>
+{% else %}
+<form class="card mb-3" method="get" action="/reports"><div class="card-body d-flex flex-wrap gap-2 align-items-end">
+  <input type="hidden" name="g" value="{{ g.id }}">
+  <div><label class="small text-muted">من</label><input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm"></div>
+  <div><label class="small text-muted">إلى</label><input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm"></div>
+  <div><label class="small text-muted">تجميع الفترات</label>
+    <select name="gran" class="form-select form-select-sm">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="d-flex gap-1">
+    {% for lbl, s, e in quick %}<a class="btn btn-sm btn-outline-secondary" href="/reports?g={{ g.id }}&start={{ s }}&end={{ e }}&gran={{ sc.gran }}">{{ lbl }}</a>{% endfor %}
+  </div>
+  <button class="btn btn-sm btn-brand">تطبيق</button>
+</div></form>
+
+<div class="row g-3 mb-3">
+  {% macro k(label, v, sub='', cls='') %}<div class="col-6 col-xl-2"><div class="card kpi h-100"><div class="l">{{ label }}</div><div class="v {{ cls }}">{{ v }}</div><div class="s">{{ sub }}</div></div></div>{% endmacro %}
+  {{ k('صافي المبيعات', S.net|money, S.invoices|money ~ ' فاتورة') }}
+  {{ k('مجمل الربح', S.gp|money, 'هامش ' ~ fmt(S.margin,'pct')) }}
+  {{ k('صافي الربح', S.np|money, 'هامش ' ~ fmt(S.np_margin,'pct'), 'up') }}
+  {{ k('ديون الزبائن', S.rec|money, fmt(S.old_pct,'pct') ~ ' أقدم من 180 يوم', 'down') }}
+  {{ k('المخزون بالتكلفة', S.stock|money, 'آخر مزامنة') }}
+  {{ k('الديون على النشاط', S.liab|money, 'موردون وبنود يدوية') }}
+</div>
+
+<div class="row g-3">
+  <div class="col-xl-8">
+    {% for grp, gtitle, tag in [('op','التقارير التشغيلية','يومي · أسبوعي · شهري'), ('acc','التقارير المحاسبية','أسبوعي · شهري · ربع سنوي · سنوي')] %}
+    <div class="card mb-3"><div class="card-body">
+      <div class="d-flex justify-content-between align-items-center mb-1"><h5 class="m-0">{{ gtitle }}</h5><span class="chip">{{ tag }}</span></div>
+      {% for key, m in MODULES.items() if m.group == grp %}
+      <div class="border-top py-2 mt-2">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <a href="/reports/view?g={{ g.id }}&module={{ key }}&{{ qs }}" class="fw-bold text-dark">{{ m.title }}</a>
+          <div class="d-flex gap-1">
+            <a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?g={{ g.id }}&module={{ key }}&{{ qs }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
+            <a class="btn btn-sm btn-brand" href="/reports/export.pdf?g={{ g.id }}&module={{ key }}&{{ qs }}"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-1 mt-2">
+          {% for rk, rt, _f in m.reports %}<a class="chip" href="/reports/view?g={{ g.id }}&report={{ rk }}&{{ qs }}">{{ rt }}</a>{% endfor %}
+          {% if grp == 'acc' and key in ('income','cashflow') %}{% for gk in ['week','month','quarter'] %}<a class="chip" href="/reports/view?g={{ g.id }}&report={{ key }}&{{ qs_nog }}&gran={{ gk }}">{{ GRANS[gk] }}</a>{% endfor %}{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div></div>
+    {% endfor %}
+  </div>
+  <div class="col-xl-4">
+    <form class="card" method="get" action="/reports/export.pdf"><div class="card-body">
+      <h5>تقرير كامل PDF</h5>
+      <input type="hidden" name="g" value="{{ g.id }}"><input type="hidden" name="start" value="{{ sc.start }}"><input type="hidden" name="end" value="{{ sc.end }}">
+      <label class="small text-muted">تجميع الفترات في القوائم</label>
+      <select name="gran" class="form-select form-select-sm mb-2">{% for k2, v in GRANS.items() if k2 != 'day' %}<option value="{{ k2 }}" {{ 'selected' if k2 == (sc.gran if sc.gran != 'day' else 'month') }}>{{ v }}</option>{% endfor %}</select>
+      <div class="small text-muted mb-1">الأقسام</div>
+      {% for key in FULL_ORDER %}<div class="form-check"><input class="form-check-input" type="checkbox" name="m" value="{{ key }}" id="m_{{ key }}" {{ 'checked' if key not in ('purchases','cash') }}><label class="form-check-label" for="m_{{ key }}">{{ MODULES[key].title }}</label></div>{% endfor %}
+      <hr>
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="cover" value="1" id="cv" checked><label class="form-check-label" for="cv">صفحة غلاف وملخص تنفيذي</label></div>
+      <div class="form-check mb-3"><input class="form-check-input" type="checkbox" name="charts" value="1" id="chs" checked><label class="form-check-label" for="chs">رسوم بيانية مع الجداول</label></div>
+      <button class="btn btn-brand w-100 mb-2"><i class="bi bi-file-earmark-pdf"></i> إنشاء التقرير PDF</button>
+      <button class="btn btn-outline-secondary w-100 mb-2" formaction="/reports/print" formtarget="_blank"><i class="bi bi-eye"></i> معاينة في المتصفح</button>
+      <button class="btn btn-outline-secondary w-100" formaction="/reports/export.xlsx"><i class="bi bi-file-earmark-excel"></i> كل البيانات Excel (ورقة لكل تقرير)</button>
+    </div></form>
+    <div class="card mt-3"><div class="card-body small">
+      <h5>المنظومات في المجموعة</h5>
+      {% for p in members %}<div class="d-flex justify-content-between border-bottom py-1"><span><span class="dot" style="background:{{ p.color }}"></span> {{ p.name }}</span><span class="text-muted">آخر مزامنة {{ p.last_sync_at|ago }}</span></div>{% endfor %}
+      {% if g.internal %}<div class="text-muted mt-2">حسابات داخلية مستبعدة: {{ g.internal|join('، ') }}</div>{% endif %}
+    </div></div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

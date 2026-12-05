@@ -29,6 +29,8 @@ from .ingest import upsert
 from .jobs import daily_report_if_due, sync_one_bg, tick
 from .metrics import project_dashboard, overview, today
 from .notify import build_summary, send_telegram
+from . import reports as R
+from .report_export import fmt as rfmt, svg_chart, to_pdf, to_xlsx
 
 app = FastAPI(title=C.APP_NAME, docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=C.SECRET_KEY, max_age=60 * 60 * 24 * 30,
@@ -125,6 +127,20 @@ def agent_online(p):
 
 
 templates.env.globals.update(agent_online=agent_online)
+
+
+def rkey(key):
+    if key in R.REPORTS:
+        return key
+    for pre, k in (("purchases_", "purchases_period"), ("cash_", "cash_period"), ("income_", "income"),
+                   ("cashflow_", "cashflow"), ("expenses_", "expenses")):
+        if key.startswith(pre):
+            return k
+    return key
+
+
+templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES,
+                             FULL_ORDER=R.FULL_ORDER)
 
 
 @app.on_event("startup")
@@ -391,6 +407,14 @@ def explorer(pid: int, request: Request, q: str = "", db=Depends(get_db), u=Depe
     return render(request, "explorer.html", _db=db, p=p, tables=tables, q=q)
 
 
+@app.get("/projects/{pid}/schema.json")
+def schema_download(pid: int, db=Depends(get_db), u=Depends(user)):
+    p = project_or_404(db, pid)
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", f"schema_{pid}")
+    return Response(p.schema_json or "[]", media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.json"'})
+
+
 # ------------------------------------------------------------------ mappings (agent)
 
 @app.get("/projects/{pid}/mappings", response_class=HTMLResponse)
@@ -575,6 +599,163 @@ def data_csv(pid: int, dataset: str = "sales", start: str = "", end: str = "", q
         w.writerow([getattr(r, col) if getattr(r, col) is not None else "" for _f, (col, _l, _r) in spec.items()])
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{dataset}_{pid}.csv"'})
+
+
+# ------------------------------------------------------------------ reports (groups of projects)
+
+def _scope(db, g, start, end, gran):
+    grp = R.get_group(db, g) if g else (R.load_groups(db) or [None])[0]
+    if not grp:
+        return None
+    return R.Scope(db, grp, _d(start), _d(end), gran or "month")
+
+
+def _qs(sc, gran=True):
+    q = f"start={sc.start}&end={sc.end}"
+    return q + (f"&gran={sc.gran}" if gran else "")
+
+
+@app.get("/reports", response_class=HTMLResponse)
+def reports_home(request: Request, g: str = "", start: str = "", end: str = "", gran: str = "month",
+                 db=Depends(get_db), u=Depends(user)):
+    groups = R.load_groups(db)
+    sc = _scope(db, g, start, end, gran)
+    if not sc:
+        return render(request, "reports_index.html", _db=db, groups=groups, g=None)
+    t = today()
+    q0 = date(t.year, 3 * ((t.month - 1) // 3) + 1, 1)
+    quick = [("هذا الأسبوع", R.period_key(t, "week"), t), ("هذا الشهر", t.replace(day=1), t),
+             ("هذا الربع", q0, t), ("هذه السنة", date(t.year, 1, 1), t), ("كل الفترة", "", "")]
+    members = db.query(Project).filter(Project.id.in_(sc.pids)).all()
+    return render(request, "reports_index.html", _db=db, groups=groups, g=sc.group, sc=sc, S=R.summary(sc),
+                  qs=_qs(sc), qs_nog=_qs(sc, False), quick=quick, members=members)
+
+
+@app.get("/reports/setup", response_class=HTMLResponse)
+def reports_setup(request: Request, g: str = "", new: int = 0, db=Depends(get_db), u=Depends(user)):
+    grp = None if new else (R.get_group(db, g) if g else (R.load_groups(db) or [None])[0])
+    return render(request, "reports_setup.html", _db=db, g=grp, projects=db.query(Project).order_by(Project.id).all(),
+                  manual=R.manual_text(grp.get("manual") if grp else []))
+
+
+@app.post("/reports/setup")
+async def reports_setup_save(request: Request, db=Depends(get_db), u=Depends(user)):
+    form = await request.form()
+    groups = R.load_groups(db)
+    gid = form.get("gid") or ""
+    if form.get("delete") and gid:
+        R.save_groups(db, [x for x in groups if str(x["id"]) != gid])
+        return RedirectResponse("/reports", status_code=303)
+    grp = next((x for x in groups if str(x["id"]) == gid), None)
+    if not grp:
+        grp = {"id": secrets.token_hex(4)}
+        groups.append(grp)
+    grp["name"] = (form.get("name") or "مجموعة").strip()
+    grp["projects"] = [int(x) for x in form.getlist("projects")]
+    grp["internal"] = [x.strip() for x in (form.get("internal") or "").splitlines() if x.strip()]
+    grp["manual"] = R.parse_manual(form.get("manual") or "")
+    R.save_groups(db, groups)
+    return RedirectResponse(f"/reports?g={grp['id']}", status_code=303)
+
+
+@app.get("/reports/view", response_class=HTMLResponse)
+def report_view(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
+                gran: str = "month", db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    if not sc:
+        return RedirectResponse("/reports", status_code=303)
+    if report and report not in R.REPORTS:
+        raise HTTPException(404)
+    sections = R.build(sc, module=module or None, report=report or None)
+    heading = R.REPORTS[report][1] if report else R.MODULES.get(module, {}).get("title", "التقارير")
+    keep = {"g": sc.group["id"]}
+    keep.update({"module": module} if module else {})
+    keep.update({"report": report} if report else {})
+    qs = "&".join(f"{k}={v}" for k, v in keep.items()) + "&" + _qs(sc)
+    return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
+                  qs=qs, qs_nog=_qs(sc))
+
+
+def _sections_from_request(sc, module, report, mods):
+    if report and report not in R.REPORTS:
+        raise HTTPException(404)
+    return R.build(sc, module=module or None, report=report or None, modules=mods or None)
+
+
+def _doc_title(module, report, full):
+    if report:
+        return R.REPORTS[report][1]
+    if module:
+        return "تقرير " + R.MODULES[module]["title"]
+    return "التقرير المالي والتشغيلي"
+
+
+def _print_html(request, sc, sections, title, cover, charts, pdf_mode, max_rows=400):
+    font_base = (C.BASE_DIR / "static" / "fonts").as_uri() + "/" if pdf_mode else "/static/fonts/"
+    tz_now = datetime.now(ZoneInfo(C.TIMEZONE)).strftime("%d/%m/%Y")
+    return templates.get_template("report_print.html").render(
+        request=request, sc=sc, sections=sections, doc_title=title, cover=cover, charts=charts,
+        S=R.summary(sc) if cover else None, gran_label=R.GRANS[sc.gran], issued=tz_now, font_base=font_base,
+        pdf_mode=pdf_mode, max_rows=max_rows, landscape=False, back=f"/reports?g={sc.group['id']}")
+
+
+def _fname(sc, title, ext):
+    safe = re.sub(r"[^\w\u0600-\u06FF-]+", "_", f"{sc.name}_{title}_{sc.end}").strip("_")
+    from urllib.parse import quote
+    return f"attachment; filename=\"report.{ext}\"; filename*=UTF-8''{quote(safe)}.{ext}"
+
+
+@app.get("/reports/print", response_class=HTMLResponse)
+def report_print(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
+                 gran: str = "month", cover: int = 0, charts: int = 1, db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    mods = request.query_params.getlist("m")
+    full = not module and not report
+    sc.max_cols = 14
+    sections = _sections_from_request(sc, module, report, mods)
+    if full and not mods:
+        cover = 1
+    if full and mods and "charts" not in request.query_params:
+        charts = 0
+    return HTMLResponse(_print_html(request, sc, sections, _doc_title(module, report, full), bool(cover), bool(charts), False,
+                                    40 if full else 400))
+
+
+@app.get("/reports/export.pdf")
+def report_pdf(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
+               gran: str = "month", cover: int = 0, charts: int = 1, db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    if not sc:
+        raise HTTPException(404)
+    mods = request.query_params.getlist("m")
+    full = not module and not report
+    if full and not mods:
+        cover = 1
+    if full and mods and "charts" not in request.query_params:
+        charts = 0
+    sc.max_cols = 14
+    sections = _sections_from_request(sc, module, report, mods)
+    title = _doc_title(module, report, full)
+    mr = 40 if full else 400
+    html = _print_html(request, sc, sections, title, bool(cover), bool(charts), True, mr)
+    pdf = to_pdf(html)
+    if pdf is None:   # no PDF engine on this server: open the printable page instead
+        return HTMLResponse(_print_html(request, sc, sections, title, bool(cover), bool(charts), False, mr))
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": _fname(sc, title, "pdf")})
+
+
+@app.get("/reports/export.xlsx")
+def report_xlsx(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
+                gran: str = "month", db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    if not sc:
+        raise HTTPException(404)
+    mods = request.query_params.getlist("m")
+    sections = _sections_from_request(sc, module, report, mods)
+    title = _doc_title(module, report, not module and not report)
+    data = to_xlsx(sections, sc, title)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": _fname(sc, title, "xlsx")})
 
 
 # ------------------------------------------------------------------ settings

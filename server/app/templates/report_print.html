@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>{{ doc_title }} — {{ sc.name }}</title>
+<style>
+@font-face{font-family:"KufiL";font-weight:400;src:url("{{ font_base }}noto-kufi-arabic-latin-400-normal.ttf")}
+@font-face{font-family:"KufiL";font-weight:700;src:url("{{ font_base }}noto-kufi-arabic-latin-700-normal.ttf")}
+@font-face{font-family:"KufiA";font-weight:400;src:url("{{ font_base }}noto-kufi-arabic-arabic-400-normal.ttf")}
+@font-face{font-family:"KufiA";font-weight:700;src:url("{{ font_base }}noto-kufi-arabic-arabic-700-normal.ttf")}
+@page{size:A4 {{ 'landscape' if landscape else 'portrait' }};margin:16mm 13mm 18mm;
+  @bottom-right{content:"{{ sc.name }} · قسم الحسابات";font-family:KufiL,KufiA;font-size:8pt;color:#8693A0}
+  @bottom-left{content:"صفحة " counter(page) " من " counter(pages);font-family:KufiL,KufiA;font-size:8pt;color:#8693A0}}
+@page wide{size:A4 landscape}
+@page cover{margin:0;@bottom-right{content:none}@bottom-left{content:none}}
+*{box-sizing:border-box}
+body{font-family:KufiL,KufiA,"Cairo",sans-serif;color:#1B2430;margin:0;font-size:9pt;line-height:1.55;background:#fff}
+.cover{page:cover;height:297mm;position:relative;page-break-after:always}
+.cover .band{background:#13202B;color:#fff;padding:28mm 18mm 12mm;height:96mm;position:relative}
+.cover .band .co{font-size:11pt;color:#8FD3C7}
+.cover .band h1{font-size:28pt;margin:12mm 0 3mm;font-weight:700;line-height:1.3}
+.cover .band .per{font-size:13pt;color:#C9D4DC}
+.cover .band .line{position:absolute;bottom:0;right:18mm;left:18mm;height:5px;background:#0F766E}
+.cover .in{padding:9mm 18mm}
+.cover h3{font-size:11pt;color:#0F766E;margin:0 0 4mm}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:3.5mm}
+.kpi{border:1px solid #E2E6EA;border-top:3px solid #2F5D8A;border-radius:6px;padding:3mm 4mm}
+.kpi.g{border-top-color:#0F766E}.kpi.o{border-top-color:#E07B39}
+.kpi .l{font-size:8pt;color:#5B6B78}.kpi .v{font-size:15pt;font-weight:700;direction:ltr;text-align:right}.kpi .s{font-size:7.5pt;color:#6B7A86}
+.toc{display:grid;grid-template-columns:1fr 1fr;column-gap:8mm}.toc div{display:flex;gap:6px;font-size:8.5pt;padding:0.6mm 0}.toc span.d{flex:1;border-bottom:1px dotted #AEB9C2;margin-bottom:4px}
+.cover .foot{position:absolute;bottom:12mm;right:18mm;left:18mm;font-size:8pt;color:#8693A0;border-top:1px solid #E2E6EA;padding-top:2mm;text-align:center}
+.mod{page-break-before:always}
+.mod.wide{page:wide}
+.mod.first{page-break-before:auto}
+.rhead{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #13202B;padding-bottom:2mm;margin-bottom:4mm}
+.rhead .m{font-size:8pt;color:#0F766E;font-weight:700}.rhead h2{font-size:15pt;margin:0;font-weight:700}
+.rhead .sub{font-size:8pt;color:#5B6B78;text-align:left}
+.rep{margin-bottom:7mm}
+.rep h4{font-size:11pt;margin:0 0 1mm}
+.rep .rsub{font-size:8pt;color:#6B7A86;margin-bottom:2.5mm}
+.chart{border:1px solid #E2E6EA;border-radius:6px;padding:3mm;margin-bottom:3mm;page-break-inside:avoid}
+table{width:100%;border-collapse:collapse;font-size:8pt}
+thead{display:table-header-group}
+th{background:#13202B;color:#fff;font-weight:700;padding:1.8mm 1.5mm;text-align:right}
+th.n{text-align:left}
+td{padding:1.4mm 1.5mm;border-bottom:1px solid #EDF0F2}
+td.n{text-align:left;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr{page-break-inside:avoid}
+tr.sub td{background:#F2F6F9;font-weight:700;border-top:1px solid #CBD3DA}
+tr.total td,tr.tot td{background:#E3F4EF;font-weight:700;color:#0B5E4F;border-top:2px solid #0F766E}
+tr.head td{font-weight:700;color:#0F766E;padding-top:2.5mm}
+tr.pct td{color:#5B6B78}
+.note{font-size:8pt;color:#6B7A86;margin-top:1.5mm}
+.toolbar{position:fixed;top:10px;left:10px;display:flex;gap:6px}
+.toolbar a,.toolbar button{font-family:inherit;font-size:13px;padding:7px 14px;border-radius:7px;border:1px solid #CBD3DA;background:#fff;color:#1B2430;text-decoration:none;cursor:pointer}
+.toolbar .p{background:#0F766E;border-color:#0F766E;color:#fff}
+@media screen{body{background:#E9ECEF}.page-wrap{max-width:{{ '297mm' if landscape else '210mm' }};margin:20px auto;background:#fff;padding:14mm 13mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}.cover{height:auto;min-height:260mm;margin:-14mm -13mm 0}}
+@media print{.toolbar{display:none}}
+</style>
+</head>
+<body>
+{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">طباعة / حفظ PDF</button>{% if back %}<a href="{{ back }}">رجوع</a>{% endif %}</div>{% endif %}
+<div class="page-wrap">
+{% if cover %}
+<section class="cover">
+  <div class="band">
+    <div class="co">{{ sc.name }}</div>
+    <h1>{{ doc_title }}</h1>
+    <div class="per">{{ gran_label }} · {{ sc.period_text }}</div>
+    <div class="line"></div>
+  </div>
+  <div class="in">
+    <h3>الملخص التنفيذي</h3>
+    <div class="kpis">
+      <div class="kpi"><div class="l">صافي المبيعات</div><div class="v">{{ S.net|money }}</div><div class="s">{{ S.invoices|money }} فاتورة</div></div>
+      <div class="kpi"><div class="l">مجمل الربح</div><div class="v">{{ S.gp|money }}</div><div class="s">هامش {{ fmt(S.margin,'pct') }}</div></div>
+      <div class="kpi g"><div class="l">صافي الربح</div><div class="v">{{ S.np|money }}</div><div class="s">هامش {{ fmt(S.np_margin,'pct') }}</div></div>
+      <div class="kpi o"><div class="l">ديون الزبائن</div><div class="v">{{ S.rec|money }}</div><div class="s">{{ fmt(S.old_pct,'pct') }} أقدم من 180 يوم</div></div>
+      <div class="kpi"><div class="l">المخزون بالتكلفة</div><div class="v">{{ S.stock|money }}</div><div class="s">كما في آخر مزامنة</div></div>
+      <div class="kpi g"><div class="l">الديون على النشاط</div><div class="v">{{ S.liab|money }}</div><div class="s">موردون وبنود يدوية</div></div>
+    </div>
+    {% if S.chart %}<h3 style="margin-top:7mm">صافي المبيعات ومجمل الربح شهرياً</h3><div class="chart">{{ svg(S.chart, 700, 140)|safe }}</div>{% endif %}
+    <h3 style="margin-top:6mm">المحتويات</h3>
+    <div class="toc">{% for mt, reps in sections %}<div><span>{{ loop.index }}. {{ mt }}</span><span class="d"></span><span style="color:#5B6B78">{% if reps|length > 1 %}{{ reps|length }} تقارير{% endif %}</span></div>{% endfor %}</div>
+  </div>
+  <div class="foot">{{ sc.name }} · قسم الحسابات · تاريخ الإصدار {{ issued }}</div>
+</section>
+{% endif %}
+{% for mt, reps in sections %}
+{% set wide = reps|selectattr("columns")|map(attribute="columns")|map("length")|max > 9 %}<section class="mod {% if loop.first and not cover %}first{% endif %} {% if wide %}wide{% endif %}">
+  <div class="rhead"><div><div class="m">{{ loop.index }}. {{ mt }}</div><h2>{{ reps[0].title if reps|length == 1 else mt }}</h2></div>
+  <div class="sub">{{ sc.name }}<br>المبالغ بالدينار الليبي</div></div>
+  {% for r in reps %}
+  <div class="rep">
+    {% if reps|length > 1 %}<h4>{{ r.title }}</h4>{% endif %}
+    <div class="rsub">{{ r.subtitle }}</div>
+    {% if charts and r.chart and r.rows %}<div class="chart">{{ svg(r.chart, 700, 200)|safe }}</div>{% endif %}
+    {% if r.rows %}
+    <table>
+      <thead><tr>{% for c in r.columns %}<th class="{{ 'n' if c.kind not in ('text',) else '' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in r.rows[:max_rows] %}{% set st = r.styles[loop.index0] if r.styles|length > loop.index0 else '' %}
+        <tr class="{{ st }}">{% for c in r.columns %}{% set v = row[loop.index0] %}<td class="{{ 'n' if c.kind != 'text' else '' }}">{{ fmt(v, 'pct' if (st == 'pct' and not loop.first) else c.kind) }}</td>{% endfor %}</tr>
+      {% endfor %}
+      {% if r.total %}<tr class="tot">{% for c in r.columns %}<td class="{{ 'n' if c.kind != 'text' else '' }}">{{ fmt(r.total[loop.index0], c.kind) }}</td>{% endfor %}</tr>{% endif %}
+      </tbody>
+    </table>
+    {% if r.rows|length > max_rows %}<div class="note">يظهر أول {{ max_rows }} سطر من {{ r.rows|length }}. الكشف الكامل في ملف Excel.</div>{% endif %}
+    {% else %}<div class="note">لا توجد بيانات لهذه الفترة.</div>{% endif %}
+    {% for n in r.notes %}<div class="note">• {{ n }}</div>{% endfor %}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+</body>
+</html>

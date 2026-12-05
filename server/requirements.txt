@@ -8,3 +8,4 @@ openpyxl>=3.1
 apscheduler>=3.10,<4
 psycopg[binary]>=3.1
 tzdata
+weasyprint>=62

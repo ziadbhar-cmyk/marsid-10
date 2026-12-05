@@ -42,14 +42,16 @@ echo.
 echo If the database test failed: edit config.json then run this file again.
 echo.
 
-echo [3/3] Registering automatic start (every 5 minutes, also after restart)...
-schtasks /Delete /TN "MarsadAgent" /F >nul 2>&1
-schtasks /Create /TN "MarsadAgent" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR "\"%PYW%\" \"%~dp0agent.py\" --run-for 290"
+rem task name = folder name, so two agents (shop + warehouse) can live on one machine
+for %%I in ("%~dp0.") do set TN=%%~nxI
+echo [3/3] Registering automatic start as task "%TN%" (every 5 minutes, also after restart)...
+schtasks /Delete /TN "%TN%" /F >nul 2>&1
+schtasks /Create /TN "%TN%" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR "\"%PYW%\" \"%~dp0agent.py\" --run-for 290"
 if %errorlevel% neq 0 (
   echo [!] Could not create the scheduled task.
 ) else (
   echo Done. Starting the agent now...
-  schtasks /Run /TN "MarsadAgent" >nul
+  schtasks /Run /TN "%TN%" >nul
 )
 echo.
 echo Logs: %~dp0agent.log
