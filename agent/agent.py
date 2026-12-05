@@ -28,7 +28,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HERE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 STATE_PATH = HERE / "state.json"
@@ -455,10 +455,13 @@ class Agent:
         self.db.close()
 
 
-def single_instance():
+def single_instance(token=""):
+    # one lock per project, so the shop and the warehouse agents can run on the same machine
+    import zlib
+    port = LOCK_PORT + (zlib.crc32(token.encode()) % 500 if token else 0)
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        s.bind(("127.0.0.1", LOCK_PORT))
+        s.bind(("127.0.0.1", port))
         s.listen(1)
         return s
     except OSError:
@@ -491,7 +494,7 @@ def main():
         except Exception as e:
             print("✘ فشل الاتصال بالسيرفر:", e)
         return
-    lock = single_instance()
+    lock = single_instance(cfg.get("token", ""))
     if not lock:
         log.info("agent already running")
         return

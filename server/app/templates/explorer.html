@@ -3,7 +3,8 @@
 <div class="top"><div><h1>مستكشف الجداول — {{ p.name }}</h1>
 <div class="sub">كل الجداول التي وجدها الوكيل في قاعدة البيانات، مع الأعمدة وعينة من البيانات. استخدمها لكتابة استعلامات الربط.</div></div>
 <div class="d-flex gap-2"><a href="/projects/{{ p.id }}/mappings" class="btn btn-brand btn-sm">ربط البيانات</a>
-<a href="/projects/{{ p.id }}/agent" class="btn btn-outline-secondary btn-sm">حالة الوكيل</a></div></div>
+<a href="/projects/{{ p.id }}/agent" class="btn btn-outline-secondary btn-sm">حالة الوكيل</a>
+<a href="/projects/{{ p.id }}/schema.json" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> تنزيل وصف الجداول</a></div></div>
 
 <form class="mb-3 d-flex gap-2" style="max-width:520px"><input name="q" value="{{ q }}" class="form-control" placeholder="ابحث باسم جدول أو عمود (مثال: invoice, فاتورة, date)">
 <button class="btn btn-outline-secondary">بحث</button></form>

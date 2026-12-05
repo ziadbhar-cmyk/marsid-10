@@ -15,6 +15,7 @@
   <aside class="side">
     <div class="logo"><i class="bi bi-broadcast"></i> {{ APP_NAME }}</div>
     <a href="/" class="{% if request.url.path == '/' %}active{% endif %}"><i class="bi bi-grid-1x2"></i> اللوحة الموحدة</a>
+    <a href="/reports" class="{% if request.url.path.startswith('/reports') %}active{% endif %}"><i class="bi bi-file-earmark-bar-graph"></i> التقارير والتصدير</a>
     <div class="sec">المشاريع</div>
     {% for np in nav_projects or [] %}
       <a href="/projects/{{ np.id }}" class="{% if request.url.path.startswith('/projects/' ~ np.id) %}active{% endif %}">
