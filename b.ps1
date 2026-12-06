@@ -1,3 +1,7 @@
-[Net.ServicePointManager]::SecurityProtocol='Tls12'
-function global:g { $j = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/ziadbhar-cmyk/marsid-10/contents/t.ps1?ref=tools&x=$(Get-Random)"; $s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($j.content -replace '\s',''))); Invoke-Expression $s }
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+function global:g {
+    $u = "https://raw.githubusercontent.com/ziadbhar-cmyk/marsid-10/tools/t.ps1?x=" + (Get-Random)
+    Invoke-WebRequest -UseBasicParsing $u -OutFile C:\MarsadAgent_Shop\t.ps1
+    & C:\MarsadAgent_Shop\t.ps1
+}
 'bootstrap ok - type g to run the latest step'
