@@ -1,8 +1,14 @@
 Clear-Host
-$b = "https://raw.githubusercontent.com/ziadbhar-cmyk/marsid-10/tools/"
-$r = Get-Random
-Invoke-WebRequest -UseBasicParsing ($b + "run.py?x=$r") -OutFile C:\MarsadAgent_Shop\run.py
-Invoke-WebRequest -UseBasicParsing ($b + "q.sql?x=$r") -OutFile C:\MarsadAgent_Shop\q.sql
-& 'C:\Program Files\Python312\python.exe' C:\MarsadAgent_Shop\run.py Marketing C:\MarsadAgent_Shop\q.sql
-Get-Content C:\MarsadAgent_Shop\out.json -Raw -Encoding UTF8 | Set-Clipboard
-'copied to clipboard'
+$d = 'C:\MarsadAgent_Shop'
+$py = 'C:\Program Files\Python312\python.exe'
+$pyw = 'C:\Program Files\Python312\pythonw.exe'
+Set-Location $d
+$o = & $py agent.py --test 2>&1 | Out-String
+schtasks /Delete /TN "MarsadAgent_Shop" /F 2>$null | Out-Null
+$tr = "`"$pyw`" `"$d\agent.py`" --run-for 290"
+$o += (schtasks /Create /TN "MarsadAgent_Shop" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F /TR $tr 2>&1 | Out-String)
+$o += (schtasks /Run /TN "MarsadAgent_Shop" 2>&1 | Out-String)
+Start-Sleep 20
+$o += "`n--- log ---`n" + ((Get-Content "$d\agent.log" -Tail 25 -ErrorAction SilentlyContinue) -join "`n")
+$o | Set-Clipboard
+$o
