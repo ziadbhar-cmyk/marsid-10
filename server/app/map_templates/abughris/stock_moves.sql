@@ -1,6 +1,6 @@
 SELECT x.line, x.date, x.doc_no, x.kind, ISNULL(st.STORE_NAME, '') AS warehouse,
        it.ITEM_NAME + CASE WHEN ISNULL(it.ITEM_MODEL, '') <> '' AND CHARINDEX(it.ITEM_MODEL, it.ITEM_NAME) = 0 THEN ' [' + it.ITEM_MODEL + ']' ELSE '' END AS item,
-       x.qty, x.cost
+       CAST(x.ITEM_ID AS varchar(20)) AS item_code, x.qty, x.cost
 FROM (
   SELECT 100000000 + bi.B_ITEM_ID AS line, b.B_DATE AS date, 'B' + CAST(b.B_ID AS varchar(20)) AS doc_no, N'شراء' AS kind, bi.ITEM_ID, bi.STORE_ID,
          bi.QTY * ISNULL(NULLIF(bi.UNIT_QTY, 0), 1) AS qty,

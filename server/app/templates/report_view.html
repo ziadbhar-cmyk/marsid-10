@@ -21,6 +21,7 @@
   <div class="d-flex gap-1">{% if not single %}<a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">Excel</a>
   <a class="btn btn-sm btn-outline-secondary" href="/reports/export.pdf?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">PDF</a>{% endif %}</div></div>
   <div class="small text-muted mb-2">{{ r.subtitle }}</div>
+  {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid #E2E6EA;border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
   {% if r.chart and r.rows %}<div class="mb-3" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% if r.rows %}
   <div class="scroll" style="max-height:620px"><table class="tbl">

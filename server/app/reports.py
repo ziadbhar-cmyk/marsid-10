@@ -499,14 +499,43 @@ def item_card(sc, item):
         q_ = float(q_ or 0)
         bal += q_
         rows.append([d, doc, kind or "", wh or "", q_ if q_ > 0 else None, -q_ if q_ < 0 else None, bal])
-    return rep("item_card", f"كارت الصنف: {item}",
-               [col("التاريخ", "date"), col("المستند", "text"), col("الحركة", "text"), col("المخزن", "text"),
-                col("وارد", "int"), col("صادر", "int"), col("الرصيد", "int")], rows, sc)
+    r = rep("item_card", f"كارت الصنف: {item}",
+            [col("التاريخ", "date"), col("المستند", "text"), col("الحركة", "text"), col("المخزن", "text"),
+             col("وارد", "int"), col("صادر", "int"), col("الرصيد", "int")], rows, sc)
+    r["info"] = item_info(sc, item)
+    return r
+
+
+def item_info(sc, item):
+    """Code and attributes of an item, from its latest purchase (or sale / stock) line."""
+    info = {}
+    for ds in ("stock", "sales", "purchases"):
+        q = (select(Fact.code, Fact.extra).where(Fact.project_id.in_(sc.pids), Fact.dataset == ds, Fact.item == item)
+             .order_by(Fact.date.desc().nullslast(), Fact.id.desc()).limit(1))
+        for code, extra in sc.rows(q):
+            if code:
+                info.setdefault("الكود", code)
+            try:
+                for k, v in json.loads(extra or "{}").items():
+                    if k not in HEADER_KEYS and v not in (None, ""):
+                        info[k] = v
+            except ValueError:
+                pass
+    stock = [x for x in stock_rows(sc) if x[2] == item]
+    if stock:
+        info["الرصيد الحالي"] = f"{sum(x[3] for x in stock):,.0f}"
+        info["قيمة الرصيد بالتكلفة"] = f"{sum(x[4] for x in stock):,.0f}"
+    for k in ("متوسط التكلفة الحالي", "آخر تكلفة"):
+        if isinstance(info.get(k), (int, float)):
+            info[k] = f"{info[k]:,.3f}"
+    return info
 
 
 # ================================================================== DOCUMENTS AND STATEMENTS
 
 
+HEADER_KEYS = ("رقم الفاتورة في المنظومة", "مرجع المورد", "ملاحظات")
+EXTRA_ORDER = ["الموديل", "الوحدة", "الباركود", "التصنيف", "الموقع", "متوسط التكلفة الحالي", "آخر تكلفة"]
 DOC_DATASETS = ("purchases", "sales", "adjustments", "cash", "expenses", "stock_moves")
 
 
@@ -515,14 +544,21 @@ def doc_detail(sc, doc, ds=""):
     order = [ds] if ds in DOC_DATASETS else list(DOC_DATASETS)
     for d in order:
         q = (select(Fact.date, Fact.branch, Fact.channel, Fact.party, Fact.item, Fact.qty, Fact.amount, Fact.amount2,
-                    Fact.currency, Fact.fx, Fact.rate, Fact.project_id)
+                    Fact.currency, Fact.fx, Fact.rate, Fact.project_id, Fact.code, Fact.extra)
              .where(Fact.project_id.in_(sc.pids), Fact.dataset == d, Fact.doc == doc).order_by(Fact.id))
         rows = sc.rows(q)
         if rows:
             break
     else:
         return None
-    out = {"doc": doc, "ds": d, "date": rows[0][0], "unit": sc.unit.get(rows[0][11], ""), "lines": [], "expenses": [],
+    def ex(v):
+        try:
+            return json.loads(v or "{}")
+        except ValueError:
+            return {}
+
+    head = ex(rows[0][13])
+    out = {"doc": doc, "head": {k: head.get(k) for k in HEADER_KEYS if head.get(k) not in (None, "")}, "ds": d, "date": rows[0][0], "unit": sc.unit.get(rows[0][11], ""), "lines": [], "expenses": [],
            "party": "", "branch": "", "currency": "", "rate": None}
     if d == "purchases":
         goods = [r for r in rows if (r[2] or "") != PEXP]
@@ -532,15 +568,16 @@ def doc_detail(sc, doc, ds=""):
         if goods:
             out.update(party=goods[0][3] or "", branch=goods[0][1] or "", currency=(goods[0][8] or "").strip(),
                        rate=float(goods[0][10]) if goods[0][10] else None)
-        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in goods:
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid, code, extra in goods:
             qty, amt = float(qty or 0), float(amt or 0)
             fxv = float(fx) if fx is not None else amt
             share = amt / gtot if gtot else 0
             landed = amt + etot * share
             out["lines"].append({"item": item, "qty": qty, "price": amt / qty if qty else None, "amount": amt,
                                  "fx": fxv, "fx_price": fxv / qty if qty else None, "exp": etot * share,
-                                 "landed": landed, "landed_unit": landed / qty if qty else None, "branch": br})
-        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in exps:
+                                 "landed": landed, "landed_unit": landed / qty if qty else None, "branch": br,
+                                 "code": code or "", "extra": {k: v for k, v in ex(extra).items() if k not in HEADER_KEYS}})
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid, code, extra in exps:
             txt = (item or "").replace("مصاريف: ", "", 1)
             cat, _, desc = txt.partition(" — ")
             out["expenses"].append({"cat": cat, "desc": desc, "party": party or "مدفوعة مباشرة", "amount": float(amt or 0)})
@@ -548,10 +585,10 @@ def doc_detail(sc, doc, ds=""):
                          "qty": sum(l["qty"] for l in out["lines"]), "exp_pct": pct(etot, gtot)}
     elif d == "sales":
         out.update(party=rows[0][3] or "", branch=rows[0][1] or "", channel=rows[0][2] or "")
-        for dt, br, ch, party, item, qty, amt, cost, *_ in rows:
+        for dt, br, ch, party, item, qty, amt, cost, cur, fx, rate, pid, code, extra in rows:
             qty, amt = float(qty or 0), float(amt or 0)
             c = float(cost) if cost is not None else None
-            out["lines"].append({"item": item, "qty": qty, "price": amt / qty if qty else None, "amount": amt, "cost": c,
+            out["lines"].append({"code": code or "", "extra": {k: v for k, v in ex(extra).items() if k not in HEADER_KEYS}, "item": item, "qty": qty, "price": amt / qty if qty else None, "amount": amt, "cost": c,
                                  "profit": amt - c if c is not None else None, "margin": pct(amt - c, amt) if c is not None else None})
         amt = sum(l["amount"] for l in out["lines"])
         cost = sum(l["cost"] or 0 for l in out["lines"])
@@ -563,10 +600,17 @@ def doc_detail(sc, doc, ds=""):
         out.update(party=r[3] or "", kind=r[2] or "", desc=r[4] or "", debit=float(r[6] or 0), credit=float(r[7] or 0),
                    currency=(r[8] or "").strip(), fx=float(r[9]) if r[9] is not None else None, rate=float(r[10]) if r[10] else None)
     else:
-        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in rows:
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid, code, extra in rows:
             out["lines"].append({"branch": br, "kind": ch, "party": party, "item": item, "qty": float(qty or 0),
                                  "amount": float(amt or 0), "amount2": float(a2 or 0)})
         out["party"] = rows[0][3] or ""
+    # attribute columns that have a value on at least one line, in a stable order
+    keys = []
+    for l in out["lines"]:
+        for k, v in (l.get("extra") or {}).items():
+            if v not in (None, "", 0) and k not in keys:
+                keys.append(k)
+    out["extra_keys"] = [k for k in EXTRA_ORDER if k in keys] + [k for k in keys if k not in EXTRA_ORDER]
     return out
 
 
