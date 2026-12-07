@@ -43,7 +43,7 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
 <div class="card"><div class="card-body"><div class="table-responsive"><table class="tbl">
 <tr>{% for f, s in spec.items() %}<th>{{ s[1] }}</th>{% endfor %}</tr>
 {% for r in rows %}<tr>{% for f, s in spec.items() %}{% set v = r[s[0]] %}
-<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if s[0] in NUM_COLS %}{{ v|money(4 if s[0] == 'rate' else 2) if v is not none else '' }}{% else %}{{ v if v is not none else '' }}{% endif %}</td>{% endfor %}</tr>
+<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if s[0] in NUM_COLS %}{{ v|money(4 if s[0] == 'rate' else 2) if v is not none else '' }}{% elif s[0] == 'doc' and v %}<a href="/reports/doc?g=p{{ p.id }}&doc={{ v|urlencode }}&ds={{ dataset }}">{{ v }}</a>{% elif s[0] == 'party' and v and dataset not in ('expenses',) %}<a href="/reports/statement?g=p{{ p.id }}&party={{ v|urlencode }}" title="كشف حساب">{{ v }}</a>{% elif s[0] == 'item' and v and dataset in ('sales','purchases','stock','stock_moves') %}<a href="/reports/item?g=p{{ p.id }}&item={{ v|urlencode }}">{{ v }}</a>{% else %}{{ v if v is not none else '' }}{% endif %}</td>{% endfor %}</tr>
 {% else %}<tr><td colspan="12" class="empty">لا توجد بيانات</td></tr>{% endfor %}
 {% if rows %}<tr class="sum">{% for f, s in spec.items() %}<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if loop.first %}الإجمالي ({{ tot.count|money }} سجل){% elif s[0] in ('qty','amount','amount2') %}{{ tot[s[0]]|money(2) }}{% endif %}</td>{% endfor %}</tr>{% endif %}
 </table></div></div></div>
