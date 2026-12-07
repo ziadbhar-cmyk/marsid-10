@@ -798,8 +798,8 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     sc = _scope(db, g, start, end, gran)
     if not sc:
         raise HTTPException(404)
-    ck = CACHE.key_for(request, "pdf")
-    hit = CACHE.get(ck)
+    ck, sig = CACHE.key_for(request, "pdf"), CACHE.sig_for(request, "pdf")
+    hit = CACHE.get(ck) or CACHE.finished(sig)
     if hit:
         return Response(hit[0], media_type=hit[1], headers=hit[2])
     mods = request.query_params.getlist("m")
@@ -809,9 +809,9 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     if full and mods and "charts" not in request.query_params:
         charts = 0
     title = _doc_title(module, report, full)
-    job = CACHE.JOBS.get(ck)
+    job = CACHE.JOBS.get(sig)
     if job and job["state"] == "error":
-        CACHE.JOBS.pop(ck, None)
+        CACHE.JOBS.pop(sig, None)
         return HTMLResponse(_wait_page(title, error=job["err"], url=str(request.url)))
     gid = sc.group["id"]
 
@@ -830,7 +830,7 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
         finally:
             db2.close()
 
-    CACHE.run_job(ck, build)
+    CACHE.run_job(sig, ck, build)
     return HTMLResponse(_wait_page(title, url=str(request.url)))
 
 
