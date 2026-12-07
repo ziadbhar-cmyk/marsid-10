@@ -79,6 +79,20 @@ DATASETS = {
         },
         "key": ["order_no", "product", "line"],
     },
+    "stock_moves": {
+        "label": "حركة المخزون (وارد وصادر)",
+        "kind": "flow",
+        "fields": {
+            "date": ("date", "التاريخ", True),
+            "doc_no": ("doc", "رقم المستند", True),
+            "kind": ("channel", "نوع الحركة (شراء، بيع، مرتجع، تالف، جرد، تحويل)", False),
+            "warehouse": ("branch", "المخزن", False),
+            "item": ("item", "الصنف", True),
+            "qty": ("qty", "الكمية (+ وارد / - صادر)", True),
+            "cost": ("amount", "القيمة بالتكلفة (+ / -)", False),
+        },
+        "key": ["doc_no", "item", "line"],
+    },
     "stock": {
         "label": "المخزون (لقطة حالية)",
         "kind": "snapshot",
