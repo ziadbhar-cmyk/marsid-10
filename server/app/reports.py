@@ -198,15 +198,19 @@ def _flows_after(sc):
     if getattr(sc, "_fa", None) is not None:
         return sc._fa
     after, far = sc.end + timedelta(days=1), date(2999, 12, 31)
-    fa = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])   # sales, purchases, cash_in, cash_out
+    fa = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0])   # sales, purchases, cash_in, cash_out, salary payments
     for ds, idx in (("sales", 0), ("purchases", 1)):
         for party, a in sc.rows(sc.base([Fact.party, func.sum(Fact.amount)], ds, start=after, end=far).group_by(Fact.party)):
             fa[party][idx] += float(a or 0)
-    q = sc.base([Fact.party, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
-                start=after, end=far).where(Fact.party != "").group_by(Fact.party)
-    for party, i, o in sc.rows(q):
+    q = sc.base([Fact.party, Fact.channel, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
+                start=after, end=far).where(Fact.party != "").group_by(Fact.party, Fact.channel)
+    for party, ch, i, o in sc.rows(q):
+        if party in sc.internal:
+            continue
         fa[party][2] += float(i or 0)
         fa[party][3] += float(o or 0)
+        if ch and "رواتب" in ch:
+            fa[party][4] += float(o or 0)
     sc._fa = fa
     return fa
 
@@ -222,16 +226,17 @@ def bal_list(sc, kind):
         if k == kind:
             agg[party] += float(amt or 0)
     if _past(sc):
-        for party, (sa, pu, ci, co) in _flows_after(sc).items():
-            k = kinds.get(party) or ("s" if pu and not sa else "c")
-            if k != kind:
+        fa = _flows_after(sc)
+        for party in [p for p, k in kinds.items() if k == kind]:
+            if party not in fa:
                 continue
+            sa, pu, ci, co, sal = fa[party]
             if kind == "c":
                 agg[party] -= sa - ci + co - pu
             elif kind == "s":
                 agg[party] -= pu - co + ci - sa
             elif kind == "e":
-                agg[party] -= co - ci
+                agg[party] -= (co - sal) - ci
     return sorted(((k, v) for k, v in agg.items() if abs(v) > 0.005), key=lambda kv: -kv[1])
 
 
@@ -869,7 +874,7 @@ def balance_sheet(sc):
         o = old_map.get(lab)
         ch = (v - o) if (v is not None and o is not None) else None
         rows.append([lab, v, o, ch]); styles.append(st)
-    notes = ["الأرصدة في التاريخين محسوبة من الرصيد الحالي في المنظومة مع خصم الحركات اللي بعد كل تاريخ.",
+    notes = ["الأرصدة في التاريخين محسوبة من الرصيد الحالي في المنظومة مع خصم الحركات اللي بعد كل تاريخ (للأطراف اللي عندها رصيد اليوم).",
              "رأس المال الحالي = الأصول − الالتزامات − حصص الشركاء المسجلة يدوياً."]
     if not has_moves(sc):
         notes.append("المخزون في التاريخ السابق يحتاج ربط حركة المخزون؛ يظهر بالرصيد الحالي.")
