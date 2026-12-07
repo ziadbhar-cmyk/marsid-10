@@ -23,6 +23,7 @@
    {% if p.connector in ('odoo','agent') %}<form method="post" action="/projects/{{ p.id }}/sync"><button class="btn btn-brand btn-sm"><i class="bi bi-arrow-repeat"></i> مزامنة الآن</button></form>{% endif %}
    {% if p.connector=='agent' %}<a href="/projects/{{ p.id }}/mappings" class="btn btn-outline-secondary btn-sm"><i class="bi bi-diagram-3"></i> ربط البيانات</a>
    <a href="/projects/{{ p.id }}/agent" class="btn btn-outline-secondary btn-sm"><i class="bi bi-pc-display"></i> الوكيل</a>{% endif %}
+   <a href="/reports?g=p{{ p.id }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-bar-graph"></i> التقارير</a>
    <a href="/projects/{{ p.id }}/import" class="btn btn-outline-secondary btn-sm"><i class="bi bi-upload"></i> رفع ملف</a>
    <a href="/projects/{{ p.id }}/data" class="btn btn-outline-secondary btn-sm"><i class="bi bi-table"></i> البيانات</a>
    <a href="/projects/{{ p.id }}/connect" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plug"></i> الربط</a>

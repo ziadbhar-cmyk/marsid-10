@@ -5,6 +5,21 @@
 <div class="d-flex gap-2"><a href="/projects/{{ p.id }}/explorer" class="btn btn-outline-secondary btn-sm"><i class="bi bi-table"></i> مستكشف الجداول</a>
 <a href="/projects/{{ p.id }}" class="btn btn-brand btn-sm"><i class="bi bi-speedometer2"></i> لوحة المشروع</a></div></div>
 
+{% if applied %}<div class="alert alert-success">تم تطبيق القالب على {{ applied }} نوع بيانات. الوكيل يسحبها في المزامنة الجاية.</div>{% endif %}
+{% if saved %}<div class="alert alert-success">تم حفظ ربط هذا المشروع كقالب. تقدر تطبقه على أي مشروع جديد بنفس المنظومة.</div>{% endif %}
+<div class="card mb-3"><div class="card-body">
+<h5><i class="bi bi-lightning"></i> قوالب ربط جاهزة</h5>
+<div class="small text-muted mb-2">لو المنظومة معروفة (مثل أبو غريس)، طبّق القالب وتنربط كل البيانات مرة واحدة: المبيعات والمشتريات والمصروفات والخزائن والمخزون وحركته والأرصدة. يستبدل الربط الحالي لنفس الأنواع.</div>
+<form method="post" action="/projects/{{ p.id }}/mappings/template" class="d-flex gap-2 flex-wrap align-items-center" onsubmit="return confirm('تطبيق القالب على هذا المشروع؟')">
+  <select name="key" class="form-select form-select-sm" style="max-width:360px">{% for k, t in map_templates.items() %}<option value="{{ k }}">{{ t.label }}{% if not t.builtin %} (محفوظ){% endif %}</option>{% endfor %}</select>
+  <button class="btn btn-sm btn-brand">تطبيق القالب</button>
+</form>
+{% if p.mappings %}<form method="post" action="/projects/{{ p.id }}/mappings/save_template" class="d-flex gap-2 flex-wrap align-items-center mt-2">
+  <input name="label" class="form-control form-control-sm" style="max-width:360px" placeholder="اسم القالب، مثلاً: منظومة العلامة" value="{{ p.system_name }}">
+  <button class="btn btn-sm btn-outline-secondary">حفظ ربط هذا المشروع كقالب</button>
+</form>{% endif %}
+</div></div>
+
 <div class="card mb-3"><div class="card-body">
 <h5>الربط الحالي</h5>
 {% if not p.mappings %}<div class="text-muted small">لا يوجد ربط بعد. ابدأ بالمبيعات من النموذج تحت.</div>{% else %}

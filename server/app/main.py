@@ -30,6 +30,7 @@ from .jobs import daily_report_if_due, sync_one_bg, tick
 from .metrics import project_dashboard, overview, today
 from .notify import build_summary, send_telegram
 from . import reports as R
+from . import map_templates as MT
 from .report_export import fmt as rfmt, svg_chart, to_pdf, to_xlsx
 
 app = FastAPI(title=C.APP_NAME, docs_url=None, redoc_url=None)
@@ -424,7 +425,9 @@ def mappings_page(pid: int, request: Request, edit: int = 0, dataset: str = "", 
     cur = db.get(Mapping, edit) if edit else None
     ds = cur.dataset if cur else (dataset or "sales")
     sql = cur.sql if cur else SQL_TEMPLATES.get(ds, "")
-    return render(request, "mappings.html", _db=db, p=p, cur=cur, ds=ds, sql=sql, templates_sql=SQL_TEMPLATES)
+    return render(request, "mappings.html", _db=db, p=p, cur=cur, ds=ds, sql=sql, templates_sql=SQL_TEMPLATES,
+                  map_templates=MT.all_templates(db), applied=request.query_params.get("applied"),
+                  saved=request.query_params.get("saved"))
 
 
 @app.post("/projects/{pid}/mappings")
@@ -447,6 +450,41 @@ def mappings_save(pid: int, dataset: str = Form(...), sql: str = Form(""), mode:
     db.add(AgentTask(project_id=pid, kind="sync_now", payload=json.dumps({"mapping_id": m.id})))
     db.commit()
     return RedirectResponse(f"/projects/{pid}/mappings", status_code=303)
+
+
+@app.post("/projects/{pid}/mappings/template")
+def mappings_apply_template(pid: int, key: str = Form(...), db=Depends(get_db), u=Depends(user)):
+    """Create or replace every mapping of this project from a ready-made template."""
+    project_or_404(db, pid)
+    maps = MT.get_maps(db, key)
+    if not maps:
+        raise HTTPException(404)
+    existing = {m.dataset: m for m in db.query(Mapping).filter(Mapping.project_id == pid)}
+    for ds, spec in maps.items():
+        m = existing.get(ds)
+        if not m:
+            m = Mapping(project_id=pid, dataset=ds)
+            db.add(m)
+        m.sql, m.mode, m.watermark_field = spec.get("sql", ""), spec.get("mode", "full"), spec.get("watermark_field", "_wm")
+        m.watermark_value, m.enabled, m.last_error = "", True, ""
+    db.commit()
+    db.add(AgentTask(project_id=pid, kind="sync_now", payload="{}"))
+    db.commit()
+    return RedirectResponse(f"/projects/{pid}/mappings?applied={len(maps)}", status_code=303)
+
+
+@app.post("/projects/{pid}/mappings/save_template")
+def mappings_save_template(pid: int, label: str = Form(...), db=Depends(get_db), u=Depends(user)):
+    """Save this project's mappings as a template to reuse with other projects on the same system."""
+    p = project_or_404(db, pid)
+    maps = {m.dataset: {"sql": m.sql, "mode": m.mode, "watermark_field": m.watermark_field}
+            for m in db.query(Mapping).filter(Mapping.project_id == pid) if m.sql}
+    if not maps:
+        raise HTTPException(400)
+    key = "u_" + re.sub(r"[^A-Za-z0-9]+", "_", secrets.token_hex(3))
+    MT.save_user_template(db, key, label.strip() or p.system_name or p.name, json.loads(p.conn_json or "{}").get("engine", ""), maps,
+                          note=f"محفوظ من مشروع {p.name}")
+    return RedirectResponse(f"/projects/{pid}/mappings?saved=1", status_code=303)
 
 
 @app.post("/projects/{pid}/mappings/{mid}/{action}")
@@ -604,8 +642,25 @@ def data_csv(pid: int, dataset: str = "sales", start: str = "", end: str = "", q
 
 # ------------------------------------------------------------------ reports (groups of projects)
 
+def _project_group(db, g):
+    """'p<id>' = one project on its own, so every project has the full reports without setting up a group."""
+    try:
+        p = db.get(Project, int(str(g)[1:]))
+    except ValueError:
+        return None
+    if not p:
+        return None
+    return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": [], "manual": []}
+
+
 def _scope(db, g, start, end, gran):
-    grp = R.get_group(db, g) if g else (R.load_groups(db) or [None])[0]
+    if g and str(g).startswith("p"):
+        grp = _project_group(db, g)
+    else:
+        grp = R.get_group(db, g) if g else (R.load_groups(db) or [None])[0]
+    if not grp and not g:
+        first = db.query(Project).order_by(Project.id).first()
+        grp = _project_group(db, f"p{first.id}") if first else None
     if not grp:
         return None
     return R.Scope(db, grp, _d(start), _d(end), gran or "month")
@@ -622,13 +677,14 @@ def reports_home(request: Request, g: str = "", start: str = "", end: str = "", 
     groups = R.load_groups(db)
     sc = _scope(db, g, start, end, gran)
     if not sc:
-        return render(request, "reports_index.html", _db=db, groups=groups, g=None)
+        return render(request, "reports_index.html", _db=db, groups=groups, g=None, all_projects=[])
     t = today()
     q0 = date(t.year, 3 * ((t.month - 1) // 3) + 1, 1)
     quick = [("هذا الأسبوع", R.period_key(t, "week"), t), ("هذا الشهر", t.replace(day=1), t),
              ("هذا الربع", q0, t), ("هذه السنة", date(t.year, 1, 1), t), ("كل الفترة", "", "")]
     members = db.query(Project).filter(Project.id.in_(sc.pids)).all()
     return render(request, "reports_index.html", _db=db, groups=groups, g=sc.group, sc=sc, S=R.summary(sc),
+                  all_projects=db.query(Project).order_by(Project.id).all(),
                   qs=_qs(sc), qs_nog=_qs(sc, False), quick=quick, members=members)
 
 
@@ -649,7 +705,7 @@ async def reports_setup_save(request: Request, db=Depends(get_db), u=Depends(use
         return RedirectResponse("/reports", status_code=303)
     grp = next((x for x in groups if str(x["id"]) == gid), None)
     if not grp:
-        grp = {"id": secrets.token_hex(4)}
+        grp = {"id": "g" + secrets.token_hex(4)}
         groups.append(grp)
     grp["name"] = (form.get("name") or "مجموعة").strip()
     grp["projects"] = [int(x) for x in form.getlist("projects")]
