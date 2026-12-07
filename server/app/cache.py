@@ -20,9 +20,18 @@ _pdf_lock = threading.Lock()
 JOBS = {}                       # key -> {"state": running|error, "t": started, "err": str}
 
 
-def key_for(request, kind):
+def sig_for(request, kind):
+    """The request itself, without the data version: identifies a background export job."""
     items = sorted((k, v) for k, v in request.query_params.multi_items() if k != "_")
-    return (kind, request.url.path, tuple(items), DATA_VERSION["v"], str(today()))
+    return (kind, request.url.path, tuple(items), str(today()))
+
+
+def key_for(request, kind):
+    return sig_for(request, kind) + (DATA_VERSION["v"],)
+
+
+DONE = {}                       # job signature -> (finished at, body, media_type, headers)
+FRESH_SECONDS = 600
 
 
 def get(key):
@@ -47,22 +56,33 @@ def put(key, body, media_type, headers=None):
             _size["n"] -= len(b)
 
 
-def run_job(key, fn):
+def finished(sig):
+    """A finished export for this request, if built in the last few minutes (new syncs don't restart it)."""
+    d = DONE.get(sig)
+    if d and time.time() - d[0] < FRESH_SECONDS:
+        return d[1:]
+    return None
+
+
+def run_job(sig, key, fn):
     """Start fn() in the background unless already running. fn returns (bytes, media_type, headers)."""
     with _lock:
-        j = JOBS.get(key)
+        j = JOBS.get(sig)
         if j and j["state"] == "running":
             return
-        JOBS[key] = {"state": "running", "t": time.time(), "err": ""}
+        JOBS[sig] = {"state": "running", "t": time.time(), "err": ""}
 
     def work():
         try:
             with _pdf_lock:
                 body, mt, hdr = fn()
             put(key, body, mt, hdr)
-            JOBS.pop(key, None)
+            for old in [k for k, v in DONE.items() if time.time() - v[0] > FRESH_SECONDS]:
+                DONE.pop(old, None)
+            DONE[sig] = (time.time(), body, mt, hdr)
+            JOBS.pop(sig, None)
         except Exception as e:
             traceback.print_exc()
-            JOBS[key] = {"state": "error", "t": time.time(), "err": str(e)[:300]}
+            JOBS[sig] = {"state": "error", "t": time.time(), "err": str(e)[:300]}
 
     threading.Thread(target=work, daemon=True).start()

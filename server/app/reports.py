@@ -757,7 +757,7 @@ def _aging(sc):
     """FIFO: a customer's balance is made of his most recent invoices."""
     bals = [(p, v) for p, v in bal_list(sc, "c") if v > 0]
     if not bals:
-        return [], []
+        return [], [0.0] * len(AGE_BUCKETS)
     q = (sc.base([Fact.party, Fact.date, func.sum(Fact.amount)], "sales", start=date(1900, 1, 1))
          .where(Fact.party.in_([p for p, _ in bals]), Fact.amount > 0).group_by(Fact.party, Fact.date))
     hist = defaultdict(list)
