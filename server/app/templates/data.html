@@ -1,21 +1,91 @@
 {% extends "base.html" %}
 {% block content %}
 {% set spec = DATASETS[dataset].fields %}
-<div class="top"><div><h1>البيانات — {{ p.name }}</h1><div class="sub">{{ total|money }} سجل في {{ DATASETS[dataset].label }}{% if total > 300 %} (يعرض أحدث 300){% endif %}</div></div>
+{% set ns = namespace(item_lbl='', party_lbl='') %}
+{% for f, s in spec.items() %}{% if s[0] == 'item' %}{% set ns.item_lbl = s[1] %}{% elif s[0] == 'party' %}{% set ns.party_lbl = s[1] %}{% endif %}{% endfor %}
+<style>
+.ac{position:relative}
+.ac-list{position:absolute;top:100%;right:0;left:0;z-index:30;background:#fff;border:1px solid #CBD3DA;border-radius:8px;margin-top:3px;
+  box-shadow:0 6px 18px rgba(0,0,0,.08);max-height:320px;overflow:auto;display:none}
+.ac-list div{padding:6px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #F0F2F4}
+.ac-list div:last-child{border-bottom:0}
+.ac-list div.on,.ac-list div:hover{background:#E3F4EF}
+.ac-list b{color:#0F766E}
+.totals{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.totals .t{background:#fff;border:1px solid #E2E6EA;border-top:3px solid #0F766E;border-radius:8px;padding:8px 14px;min-width:150px}
+.totals .t .l{font-size:12px;color:#5B6B78}.totals .t .v{font-size:18px;font-weight:700;direction:ltr;text-align:right}
+tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
+</style>
+<div class="top"><div><h1>البيانات — {{ p.name }}</h1><div class="sub">{{ total|money }} سجل في {{ DATASETS[dataset].label }}{% if total > 300 %} (الجدول يعرض أحدث 300، والإجماليات محسوبة على كل السجلات){% endif %}</div></div>
 <a href="/projects/{{ p.id }}" class="btn btn-outline-secondary btn-sm">لوحة المشروع</a></div>
-<form class="d-flex gap-2 flex-wrap mb-3 align-items-center">
+<form class="d-flex gap-2 flex-wrap mb-3 align-items-center" autocomplete="off">
 <select name="dataset" class="form-select form-select-sm" style="width:auto" onchange="this.form.submit()">
 {% for k, v in DATASETS.items() %}<option value="{{ k }}" {% if k==dataset %}selected{% endif %}>{{ v.label }}</option>{% endfor %}</select>
-<input type="date" name="start" value="{{ start }}" class="form-control form-control-sm" style="width:155px">
-<input type="date" name="end" value="{{ end }}" class="form-control form-control-sm" style="width:155px">
-<input name="q" value="{{ q }}" placeholder="بحث: عميل، صنف، رقم فاتورة…" class="form-control form-control-sm" style="width:240px">
-<button class="btn btn-sm btn-outline-secondary">عرض</button>
-<a class="btn btn-sm btn-brand" href="/projects/{{ p.id }}/data.csv?dataset={{ dataset }}&start={{ start }}&end={{ end }}&q={{ q }}"><i class="bi bi-download"></i> تصدير CSV</a>
+<input type="date" name="start" value="{{ start }}" class="form-control form-control-sm" style="width:155px" title="من تاريخ">
+<input type="date" name="end" value="{{ end }}" class="form-control form-control-sm" style="width:155px" title="إلى تاريخ">
+{% if ns.item_lbl %}<div class="ac"><input name="item" value="{{ item }}" data-field="item" placeholder="{{ ns.item_lbl }}" class="form-control form-control-sm" style="width:230px"><div class="ac-list"></div></div>{% endif %}
+{% if ns.party_lbl %}<div class="ac"><input name="party" value="{{ party }}" data-field="party" placeholder="{{ ns.party_lbl }}" class="form-control form-control-sm" style="width:230px"><div class="ac-list"></div></div>{% endif %}
+<input name="q" value="{{ q }}" placeholder="بحث عام: رقم مستند، فرع…" class="form-control form-control-sm" style="width:190px">
+<button class="btn btn-sm btn-brand">عرض</button>
+{% if item or party or q or start or end %}<a class="btn btn-sm btn-outline-secondary" href="?dataset={{ dataset }}">مسح</a>{% endif %}
+<a class="btn btn-sm btn-outline-secondary" href="/projects/{{ p.id }}/data.csv?dataset={{ dataset }}&start={{ start }}&end={{ end }}&q={{ q|urlencode }}&item={{ item|urlencode }}&party={{ party|urlencode }}"><i class="bi bi-download"></i> تصدير CSV</a>
 </form>
+
+<div class="totals">
+  <div class="t"><div class="l">عدد السجلات</div><div class="v">{{ tot.count|money }}</div></div>
+  {% if tot.docs and tot.docs != tot.count %}<div class="t"><div class="l">عدد المستندات</div><div class="v">{{ tot.docs|money }}</div></div>{% endif %}
+  {% for f, s in spec.items() %}{% if s[0] in ('qty','amount','amount2') %}
+  <div class="t"><div class="l">إجمالي {{ s[1] }}</div><div class="v">{{ tot[s[0]]|money(2 if s[0] == 'qty' else 0) }}</div></div>
+  {% endif %}{% endfor %}
+  {% if tot.first %}<div class="t" style="border-top-color:#2F5D8A"><div class="l">الفترة الفعلية</div><div class="v" style="font-size:14px">{{ tot.first.strftime('%d/%m/%Y') }} — {{ tot.last.strftime('%d/%m/%Y') }}</div></div>{% endif %}
+</div>
+
 <div class="card"><div class="card-body"><div class="table-responsive"><table class="tbl">
 <tr>{% for f, s in spec.items() %}<th>{{ s[1] }}</th>{% endfor %}</tr>
 {% for r in rows %}<tr>{% for f, s in spec.items() %}{% set v = r[s[0]] %}
-<td class="{% if s[0] in ('qty','amount','amount2') %}num{% endif %}">{% if s[0] in ('qty','amount','amount2') %}{{ v|money(2) if v is not none else '' }}{% else %}{{ v if v is not none else '' }}{% endif %}</td>{% endfor %}</tr>
-{% else %}<tr><td colspan="9" class="empty">لا توجد بيانات</td></tr>{% endfor %}
+<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if s[0] in NUM_COLS %}{{ v|money(4 if s[0] == 'rate' else 2) if v is not none else '' }}{% else %}{{ v if v is not none else '' }}{% endif %}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="12" class="empty">لا توجد بيانات</td></tr>{% endfor %}
+{% if rows %}<tr class="sum">{% for f, s in spec.items() %}<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if loop.first %}الإجمالي ({{ tot.count|money }} سجل){% elif s[0] in ('qty','amount','amount2') %}{{ tot[s[0]]|money(2) }}{% endif %}</td>{% endfor %}</tr>{% endif %}
 </table></div></div></div>
+
+<script>
+(function(){
+  const pid = {{ p.id }}, ds = {{ dataset|tojson }};
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  document.querySelectorAll('.ac input').forEach(inp => {
+    const box = inp.parentNode.querySelector('.ac-list');
+    let timer = null, items = [], idx = -1, last = '';
+    const close = () => { box.style.display = 'none'; idx = -1; };
+    const pick = v => { inp.value = v; close(); inp.form.submit(); };
+    const draw = () => {
+      if (!items.length) { close(); return; }
+      const q = inp.value.trim();
+      box.innerHTML = items.map((v, i) => {
+        const s = esc(v), k = esc(q);
+        const hl = k ? s.split(k).join('<b>' + k + '</b>') : s;
+        return '<div data-i="' + i + '" class="' + (i === idx ? 'on' : '') + '">' + hl + '</div>';
+      }).join('');
+      box.style.display = 'block';
+    };
+    const load = () => {
+      const q = inp.value.trim();
+      if (q === last) return; last = q;
+      if (!q) { items = []; close(); return; }
+      fetch('/projects/' + pid + '/suggest?field=' + inp.dataset.field + '&dataset=' + ds + '&q=' + encodeURIComponent(q))
+        .then(r => r.json()).then(list => { if (inp.value.trim() === q) { items = list; idx = -1; draw(); } });
+    };
+    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 180); });
+    inp.addEventListener('focus', () => { if (items.length) draw(); });
+    inp.addEventListener('keydown', e => {
+      if (box.style.display !== 'block') return;
+      if (e.key === 'ArrowDown') { idx = Math.min(idx + 1, items.length - 1); draw(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
+      else if (e.key === 'Enter' && idx >= 0) { pick(items[idx]); e.preventDefault(); }
+      else if (e.key === 'Escape') close();
+    });
+    box.addEventListener('mousedown', e => { const d = e.target.closest('div[data-i]'); if (d) { e.preventDefault(); pick(items[+d.dataset.i]); } });
+    inp.addEventListener('blur', () => setTimeout(close, 150));
+  });
+})();
+</script>
 {% endblock %}

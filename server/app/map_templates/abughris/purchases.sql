@@ -3,10 +3,11 @@ SELECT bi.B_ITEM_ID AS line, b.B_DATE AS date, 'B' + CAST(b.B_ID AS varchar(20))
        ISNULL(it.ITEM_NAME, CAST(bi.ITEM_ID AS varchar(20))) AS item, bi.QTY AS qty,
        CASE WHEN ISNULL(bi.CURRENCY_ID, 0) IN (0, 3) THEN N'' WHEN cu.CURRENCY_DISC LIKE N'%ايوان%' THEN N'يوان' ELSE cu.CURRENCY_DISC END AS currency,
        CASE WHEN ISNULL(bi.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(bi.RATE, 0), 1) END AS rate,
-       x.fx AS amount_fx,
-       x.fx * CASE WHEN ISNULL(bi.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(bi.RATE, 0), 1) END AS amount
+       x.fx / CASE WHEN ISNULL(bi.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(bi.RATE, 0), 1) END AS amount_fx,
+       x.fx AS amount
 FROM BUY_ITEMS bi
 JOIN BUY_INVOICE b ON b.B_ID = bi.B_ID
+-- the price is in local currency (the rate only gives the foreign equivalent)
 CROSS APPLY (SELECT bi.QTY * bi.PRICE - ISNULL(b.B_DISCOUNT, 0) * bi.QTY * bi.PRICE
                     / NULLIF((SELECT SUM(z.QTY * z.PRICE) FROM BUY_ITEMS z WHERE z.B_ID = b.B_ID), 0) AS fx) x
 LEFT JOIN CURRENCY cu ON cu.CURRENCY_ID = bi.CURRENCY_ID
