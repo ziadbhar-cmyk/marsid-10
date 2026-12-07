@@ -3,11 +3,13 @@
 {% block content %}
 <div class="top">
   <div><h1><i class="bi bi-file-earmark-bar-graph"></i> مركز التقارير والتصدير</h1>
-  <div class="sub">{% if g %}{{ g.name }} · {{ sc.period_text }}{% else %}أنشئ مجموعة تقارير أولاً{% endif %}</div></div>
+  <div class="sub">{% if g %}{{ g.name }} · {{ sc.period_text }}{% else %}أضف مشروعاً أولاً{% endif %}</div>
+  <div class="small text-muted">كل مشروع له تقاريره لوحده. المجموعة تجمع أكثر من مشروع في تقرير واحد (مثلاً المحل والمخزن).</div></div>
   <div class="d-flex gap-2 flex-wrap">
-    {% for gg in groups %}<a href="/reports?g={{ gg.id }}" class="btn btn-sm {{ 'btn-brand' if g and gg.id == g.id else 'btn-outline-secondary' }}">{{ gg.name }}</a>{% endfor %}
-    <a href="/reports/setup{% if g %}?g={{ g.id }}{% endif %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-sliders"></i> إعداد المجموعة</a>
-    <a href="/reports/setup?new=1" class="btn btn-sm btn-outline-secondary"><i class="bi bi-plus"></i> مجموعة جديدة</a>
+    {% for gg in groups %}<a href="/reports?g={{ gg.id }}" class="btn btn-sm {{ 'btn-brand' if g and gg.id == g.id else 'btn-outline-secondary' }}"><i class="bi bi-collection"></i> {{ gg.name }}</a>{% endfor %}
+    {% for pp in all_projects %}<a href="/reports?g=p{{ pp.id }}" class="btn btn-sm {{ 'btn-brand' if g and g.id == 'p' ~ pp.id else 'btn-outline-secondary' }}"><span class="dot" style="background:{{ pp.color }}"></span> {{ pp.name }}</a>{% endfor %}
+    {% if g and not (g.id|string).startswith('p') %}<a href="/reports/setup?g={{ g.id }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-sliders"></i> إعداد المجموعة</a>{% endif %}
+    <a href="/reports/setup?new=1" class="btn btn-sm btn-outline-secondary"><i class="bi bi-plus"></i> مجموعة مشاريع</a>
   </div>
 </div>
 {% if not g %}

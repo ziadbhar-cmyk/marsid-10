@@ -1,0 +1,25 @@
+SELECT si.S_ITEM_ID AS line, i.S_DATE AS date, 'A' + CAST(i.S_ID AS varchar(20)) AS doc_no,
+       ISNULL(st.STORE_NAME, '') AS branch,
+       COALESCE(NULLIF(c.CUST_NAME, ''), i.CUST_NAME, '') AS customer,
+       ISNULL(it.ITEM_NAME, CAST(si.ITEM_ID AS varchar(20))) AS item,
+       si.QTY AS qty,
+       si.QTY * si.PRICE - ISNULL(i.S_DISCOUNT, 0) * si.QTY * si.PRICE / NULLIF(SUM(si.QTY * si.PRICE) OVER (PARTITION BY si.S_ID), 0) AS amount,
+       si.QTY * ISNULL(si.AVER_COST, si.LAST_COST) AS cost
+FROM SALE_ITEMS si
+JOIN SALE_INVOICE i ON i.S_ID = si.S_ID
+LEFT JOIN CUSTOMERS c ON c.CUST_ID = i.CUST_ID
+LEFT JOIN ITEMS it ON it.ITEM_ID = si.ITEM_ID
+LEFT JOIN STORES st ON st.STORE_ID = si.STORE_ID
+WHERE i.S_STATUES IN (1, 2)
+UNION ALL
+SELECT 100000000 + ri.S_R_ITEM_ID, r.S_R_DATE, 'R' + CAST(r.S_R_ID AS varchar(20)),
+       ISNULL(st.STORE_NAME, ''),
+       COALESCE(NULLIF(c.CUST_NAME, ''), r.CUST_NAME, ''),
+       ISNULL(it.ITEM_NAME, CAST(ri.ITEM_ID AS varchar(20))),
+       -ri.QTY, -ri.QTY * ri.PRICE, -ri.QTY * ISNULL(ri.AVER_COST, ri.LAST_COST)
+FROM R_S_ITEMS ri
+JOIN R_S_INVOICE r ON r.S_R_ID = ri.S_R_ID
+LEFT JOIN CUSTOMERS c ON c.CUST_ID = r.CUST_ID
+LEFT JOIN ITEMS it ON it.ITEM_ID = ri.ITEM_ID
+LEFT JOIN STORES st ON st.STORE_ID = ri.STORE_ID
+WHERE r.S_R_STATUES IN (1, 2)
