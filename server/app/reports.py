@@ -244,6 +244,36 @@ def as_of_text(sc):
     return f"كما في {sc.end.strftime('%d/%m/%Y')}" + ("" if _past(sc) else " (آخر مزامنة)")
 
 
+LOCAL = "دينار"
+
+
+def cur_name(c):
+    return (c or "").strip() or LOCAL
+
+
+def fx_balances(sc, kind):
+    """{party: {currency: (foreign amount, local amount)}} from the balances snapshot (current date only)."""
+    q = sc.base([Fact.party, Fact.channel, Fact.currency, func.sum(func.coalesce(Fact.fx, Fact.amount)), func.sum(Fact.amount)],
+                "balances", dated=False).group_by(Fact.party, Fact.channel, Fact.currency)
+    out = defaultdict(dict)
+    for party, ch, cur, fx, loc in sc.rows(q):
+        if kind_words(ch) == kind:
+            c = cur_name(cur)
+            a, b = out[party].get(c, (0.0, 0.0))
+            out[party][c] = (a + float(fx or 0), b + float(loc or 0))
+    return out
+
+
+def fx_currencies(per_party):
+    seen = {c for d in per_party.values() for c in d}
+    return [LOCAL] * (LOCAL in seen) + sorted(c for c in seen if c != LOCAL)
+
+
+def has_foreign(sc, ds):
+    q = sc.base([func.count(Fact.id)], ds, dated=False).where(func.coalesce(Fact.currency, "") != "")
+    return bool(sc.rows(q)[0][0])
+
+
 # ================================================================== SALES
 
 
@@ -495,6 +525,40 @@ def purchases_suppliers(sc):
                chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "المشتريات", "values": [r[3] for r in rows[:10]]}]})
 
 
+def purchases_currency(sc):
+    q = (sc.base([Fact.currency, func.count(func.distinct(Fact.doc)), func.sum(func.coalesce(Fact.fx, Fact.amount)), func.sum(Fact.amount)],
+                 "purchases").group_by(Fact.currency))
+    rows = []
+    for cur, n, fx, loc in sc.rows(q):
+        fx, loc = float(fx or 0), float(loc or 0)
+        rows.append([cur_name(cur), int(n or 0), fx, loc / fx if fx else None, loc])
+    rows.sort(key=lambda r: -r[4])
+    tot = sum(r[4] for r in rows)
+    for r in rows:
+        r.append(pct(r[4], tot))
+    return rep("purchases_currency", "المشتريات حسب العملة",
+               [col("العملة", "text"), col("الفواتير", "int"), col("القيمة بالعملة"), col("متوسط سعر الصرف", "rate"),
+                col("القيمة بالدينار"), col("الحصة", "pct")], rows, sc,
+               ["المجموع", sum(r[1] for r in rows), None, None, tot, 1.0 if tot else None],
+               chart={"type": "hbar", "labels": [r[0] for r in rows], "series": [{"name": "بالدينار", "values": [r[4] for r in rows]}]})
+
+
+def purchases_invoices(sc, limit=2000):
+    q = (sc.base([Fact.doc, func.min(Fact.date), func.max(Fact.party), func.max(Fact.currency),
+                  func.sum(func.coalesce(Fact.fx, Fact.amount)), func.sum(Fact.amount)], "purchases")
+         .group_by(Fact.doc).order_by(func.min(Fact.date), Fact.doc))
+    data = sc.rows(q)
+    rows = []
+    for doc, d, party, cur, fx, loc in data[:limit]:
+        fx, loc = float(fx or 0), float(loc or 0)
+        rows.append([doc, d, party or "", cur_name(cur), fx, loc / fx if fx else None, loc])
+    return rep("purchases_invoices", "فواتير الشراء بالعملتين",
+               [col("رقم الفاتورة", "text"), col("التاريخ", "date"), col("المورد", "text"), col("العملة", "text"),
+                col("القيمة بالعملة"), col("سعر الصرف", "rate"), col("القيمة بالدينار")], rows, sc,
+               ["المجموع", f"{len(data)} فاتورة", "", "", None, None, sum(r[6] for r in rows)],
+               notes=[] if len(data) <= limit else [f"يظهر أول {limit} فاتورة. ضيّق الفترة لعرض الباقي."])
+
+
 def purchases_items(sc, limit=150):
     q = (sc.base([Fact.item, func.sum(Fact.qty), func.sum(Fact.amount)], "purchases").where(Fact.item != "")
          .group_by(Fact.item).order_by(func.sum(Fact.amount).desc()).limit(limit))
@@ -549,25 +613,39 @@ def employees(sc):
 
 def _vouchers(sc, direction):
     col_amt = Fact.amount if direction == "in" else func.coalesce(Fact.amount2, 0)
-    q = (sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.channel, Fact.item, col_amt], "cash")
+    q = (sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.channel, Fact.item, col_amt, Fact.currency, Fact.fx, Fact.rate], "cash")
          .where(col_amt > 0).order_by(Fact.date, Fact.doc))
     return [r for r in sc.rows(q) if (r[4] or "") != "تحويلات داخلية"]
 
 
 def vouchers(sc, direction="in", limit=3000):
     data = _vouchers(sc, direction)
-    rows = [[doc, d, acc or "", party or "", ch or "", desc or "", float(a or 0)] for doc, d, acc, party, ch, desc, a in data[:limit]]
+    foreign = any((r[7] or "") for r in data)
+    rows = []
+    for doc, d, acc, party, ch, desc, a, cur, fx, rate in data[:limit]:
+        r = [doc, d, acc or "", party or "", ch or "", desc or ""]
+        if foreign:
+            r += [cur_name(cur), float(fx) if fx is not None else float(a or 0), float(rate) if rate else 1.0]
+        rows.append(r + [float(a or 0)])
     by = defaultdict(float)
     for r in rows:
-        by[r[4] or "أخرى"] += r[6]
+        by[r[4] or "أخرى"] += r[-1]
     top = sorted(by.items(), key=lambda kv: -kv[1])[:10]
     title = "إذونات القبض" if direction == "in" else "إذونات الصرف"
-    return rep(f"vouchers_{direction}", title,
-               [col("رقم الإذن", "text"), col("التاريخ", "date"), col("الخزينة / المصرف", "text"), col("الطرف", "text"),
-                col("النوع", "text"), col("البيان", "text"), col("القيمة")],
-               rows, sc, ["المجموع", f"{len(data)} إذن", "", "", "", "", sum(float(r[6] or 0) for r in data)],
+    cols = [col("رقم الإذن", "text"), col("التاريخ", "date"), col("الخزينة / المصرف", "text"), col("الطرف", "text"),
+            col("النوع", "text"), col("البيان", "text")]
+    total = ["المجموع", f"{len(data)} إذن", "", "", "", ""]
+    if foreign:
+        cols += [col("العملة", "text"), col("القيمة بالعملة"), col("سعر الصرف", "rate")]
+        total += ["", None, None]
+    cols.append(col("القيمة بالدينار" if foreign else "القيمة"))
+    total.append(sum(float(r[6] or 0) for r in data))
+    notes = [] if len(data) <= limit else [f"يظهر أول {limit} إذن. ضيّق الفترة لعرض الباقي."]
+    if foreign:
+        notes.append("الحركات بالعملة الأجنبية تظهر بقيمتها الأصلية وسعر الصرف المسجل، وما يعادلها بالدينار.")
+    return rep(f"vouchers_{direction}", title, cols, rows, sc, total,
                chart={"type": "hbar", "labels": [k for k, _ in top], "series": [{"name": "القيمة", "values": [v for _, v in top]}]},
-               notes=[] if len(data) <= limit else [f"يظهر أول {limit} إذن. ضيّق الفترة لعرض الباقي."])
+               notes=notes)
 
 
 def transfers(sc):
@@ -581,14 +659,15 @@ def transfers(sc):
 
 def voucher_detail(sc, doc):
     q = sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.channel, Fact.item, Fact.amount,
-                 func.coalesce(Fact.amount2, 0), Fact.project_id], "cash", dated=False).where(Fact.doc == doc)
+                 func.coalesce(Fact.amount2, 0), Fact.project_id, Fact.currency, Fact.fx, Fact.rate], "cash", dated=False).where(Fact.doc == doc)
     r = sc.rows(q)
     if not r:
         return None
-    d, dt, acc, party, ch, desc, i, o, pid = r[0]
+    d, dt, acc, party, ch, desc, i, o, pid, cur, fx, rate = r[0]
     i, o = float(i or 0), float(o or 0)
     return {"doc": d, "date": dt, "account": acc or "", "party": party or "", "kind": ch or "", "desc": desc or "",
-            "direction": "in" if i >= o else "out", "amount": i if i >= o else o, "unit": sc.unit.get(pid, "")}
+            "direction": "in" if i >= o else "out", "amount": i if i >= o else o, "unit": sc.unit.get(pid, ""),
+            "currency": (cur or "").strip(), "fx": float(fx) if fx is not None else None, "rate": float(rate) if rate else None}
 
 
 # ================================================================== RECEIVABLES / PAYABLES
@@ -667,10 +746,27 @@ def payables(sc):
     rows.sort(key=lambda r: -r[2])
     for i, r in enumerate(rows, 1):
         r[0] = i
-    return rep("payables", "أرصدة الموردين والديون على النشاط",
-               [col("#", "int"), col("الدائن", "text"), col("الرصيد")], rows, sc, ["", "المجموع", sum(r[2] for r in rows)],
-               chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "الرصيد", "values": [r[2] for r in rows[:10]]}]},
-               subtitle=as_of_text(sc) + " · البنود اليدوية من إعداد مجموعة التقارير")
+    cols = [col("#", "int"), col("الدائن", "text")]
+    total = ["", "المجموع"]
+    notes = []
+    fx = fx_balances(sc, "s") if not _past(sc) else {}
+    curs = fx_currencies(fx)
+    if len(curs) > 1 or (curs and curs[0] != LOCAL):
+        for r in rows:
+            d = fx.get(r[1], {})
+            r[2:2] = [d[c][0] if c in d else None for c in curs]
+        cols += [col(f"بال{c}" if c != LOCAL else "بالدينار (حركات محلية)") for c in curs]
+        total += [None] * len(curs)
+        notes.append("أعمدة العملات: رصيد كل طرف بعملة الحركة الأصلية كما في المنظومة. "
+                     "عمود الرصيد بالدينار = مجموع الحركات بالدينار حسب سعر الصرف المسجل في كل حركة.")
+    elif _past(sc) and has_foreign(sc, "balances"):
+        notes.append("أرصدة العملات الأجنبية تظهر في تقرير اليوم فقط؛ الأرصدة في تاريخ سابق بالدينار.")
+    cols.append(col("الرصيد بالدينار"))
+    total.append(sum(r[-1] for r in rows))
+    sub = as_of_text(sc) + (" · البنود اليدوية من إعداد مجموعة التقارير" if sc.manual else "")
+    return rep("payables", "أرصدة الموردين والديون على النشاط", cols, rows, sc, total,
+               chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "الرصيد", "values": [r[-1] for r in rows[:10]]}]},
+               subtitle=sub, notes=notes)
 
 
 # ================================================================== ACCOUNTING
@@ -932,6 +1028,8 @@ MODULES = OrderedDict([
         ("purchases_period", "المشتريات حسب الفترة", lambda sc: purchases_period(sc)),
         ("purchases_suppliers", "حسب المورد", lambda sc: purchases_suppliers(sc)),
         ("purchases_items", "حسب الصنف", lambda sc: purchases_items(sc)),
+        ("purchases_currency", "حسب العملة", lambda sc: purchases_currency(sc)),
+        ("purchases_invoices", "فواتير الشراء بالعملتين", lambda sc: purchases_invoices(sc)),
     ]}),
     ("cash", {"title": "الخزائن والمصارف", "group": "op", "reports": [
         ("vouchers_in", "إذونات القبض", lambda sc: vouchers(sc, "in")),
@@ -967,7 +1065,7 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "expenses"]
 
 
-FULL_SKIP = {"sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"purchases_invoices", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 

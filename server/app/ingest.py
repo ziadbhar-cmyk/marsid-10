@@ -83,10 +83,10 @@ def row_to_fact(project_id, dataset, row):
             vals[col] = parse_date(v)
         elif col in ("qty", "amount"):
             vals[col] = parse_num(v)
-        elif col == "amount2":
+        elif col in ("amount2", "fx", "rate"):
             vals[col] = None if v in (None, "") else parse_num(v)
         else:
-            vals[col] = _txt(v, 300 if col == "item" else 250)
+            vals[col] = _txt(v, 300 if col == "item" else (20 if col == "currency" else 250))
     if "doc" in vals:
         vals["doc"] = vals["doc"][:120]
     return Fact(project_id=project_id, dataset=dataset, uid=make_uid(dataset, lower),

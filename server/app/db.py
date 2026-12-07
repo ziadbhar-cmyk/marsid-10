@@ -91,6 +91,9 @@ class Fact(Base):
     qty = Column(Float, default=0)
     amount = Column(Float, default=0)
     amount2 = Column(Float, nullable=True)
+    currency = Column(String(20), default="")   # original currency of the movement ("" = local)
+    fx = Column(Float, nullable=True)            # amount in the original currency
+    rate = Column(Float, nullable=True)          # local units per one unit of the currency
     synced_at = Column(DateTime, default=now)
 
     __table_args__ = (
@@ -130,6 +133,14 @@ class Setting(Base):
 
 def init_db():
     Base.metadata.create_all(engine)
+    # columns added after the first release
+    from sqlalchemy import inspect, text
+    have = {c["name"] for c in inspect(engine).get_columns("facts")}
+    adds = {"currency": "VARCHAR(20) DEFAULT ''", "fx": "FLOAT", "rate": "FLOAT"}
+    with engine.begin() as con:
+        for name, typ in adds.items():
+            if name not in have:
+                con.execute(text(f"ALTER TABLE facts ADD COLUMN {name} {typ}"))
 
 
 def get_setting(db, key, default=""):

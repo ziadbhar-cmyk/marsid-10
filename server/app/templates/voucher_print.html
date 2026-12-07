@@ -41,6 +41,7 @@ td.l{width:30mm;color:#5B6B78;white-space:nowrap}
   <table>
     <tr><td class="l">{{ 'استلمنا من' if v.direction == 'in' else 'صرفنا إلى' }}</td><td><b>{{ v.party or '—' }}</b></td></tr>
     <tr><td class="l">مبلغ وقدره</td><td>{{ words(v.amount) }}</td></tr>
+    {% if v.currency %}<tr><td class="l">بالعملة الأصلية</td><td><b>{{ fmt_money(v.fx) }} {{ v.currency }}</b> بسعر صرف {{ ('%.4f' % v.rate).rstrip('0').rstrip('.') if v.rate else '—' }} دينار</td></tr>{% endif %}
     <tr><td class="l">وذلك عن</td><td>{{ v.desc or '—' }}</td></tr>
     <tr><td class="l">نوع الحركة</td><td>{{ v.kind or '—' }}</td></tr>
     <tr><td class="l">{{ 'أودع في' if v.direction == 'in' else 'صرف من' }}</td><td>{{ v.account }}</td></tr>
