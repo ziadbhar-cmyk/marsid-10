@@ -26,20 +26,52 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
 {% if ns.item_lbl %}<div class="ac"><input name="item" value="{{ item }}" data-field="item" placeholder="{{ ns.item_lbl }}" class="form-control form-control-sm" style="width:230px"><div class="ac-list"></div></div>{% endif %}
 {% if ns.party_lbl %}<div class="ac"><input name="party" value="{{ party }}" data-field="party" placeholder="{{ ns.party_lbl }}" class="form-control form-control-sm" style="width:230px"><div class="ac-list"></div></div>{% endif %}
 <input name="q" value="{{ q }}" placeholder="بحث عام: رقم مستند، فرع…" class="form-control form-control-sm" style="width:190px">
+<input type="hidden" name="view" value="{{ view }}">
 <button class="btn btn-sm btn-brand">عرض</button>
 {% if item or party or q or start or end %}<a class="btn btn-sm btn-outline-secondary" href="?dataset={{ dataset }}">مسح</a>{% endif %}
 <a class="btn btn-sm btn-outline-secondary" href="/projects/{{ p.id }}/data.csv?dataset={{ dataset }}&start={{ start }}&end={{ end }}&q={{ q|urlencode }}&item={{ item|urlencode }}&party={{ party|urlencode }}"><i class="bi bi-download"></i> تصدير CSV</a>
 </form>
 
+{% if dataset in ('purchases', 'sales') %}
+{% set base_qs = 'dataset=' ~ dataset ~ '&start=' ~ start ~ '&end=' ~ end ~ '&q=' ~ (q|urlencode) ~ '&item=' ~ (item|urlencode) ~ '&party=' ~ (party|urlencode) %}
+<div class="btn-group mb-3" role="group">
+  <a class="btn btn-sm {{ 'btn-brand' if view == 'docs' else 'btn-outline-secondary' }}" href="?{{ base_qs }}&view=docs">عرض بالفاتورة</a>
+  <a class="btn btn-sm {{ 'btn-brand' if view == 'lines' else 'btn-outline-secondary' }}" href="?{{ base_qs }}&view=lines">عرض بالأصناف (السطور)</a>
+</div>
+{% endif %}
 <div class="totals">
   <div class="t"><div class="l">عدد السجلات</div><div class="v">{{ tot.count|money }}</div></div>
   {% if tot.docs and tot.docs != tot.count %}<div class="t"><div class="l">عدد المستندات</div><div class="v">{{ tot.docs|money }}</div></div>{% endif %}
   {% for f, s in spec.items() %}{% if s[0] in ('qty','amount','amount2') %}
   <div class="t"><div class="l">إجمالي {{ s[1] }}</div><div class="v">{{ tot[s[0]]|money(2 if s[0] == 'qty' else 0) }}</div></div>
   {% endif %}{% endfor %}
+  {% if tot.goods is defined %}<div class="t"><div class="l">البضاعة بالدينار</div><div class="v">{{ tot.goods|money(0) }}</div></div>
+  <div class="t" style="border-top-color:#E07B39"><div class="l">مصاريف الفواتير</div><div class="v">{{ tot.exp|money(0) }}</div></div>{% endif %}
   {% if tot.first %}<div class="t" style="border-top-color:#2F5D8A"><div class="l">الفترة الفعلية</div><div class="v" style="font-size:14px">{{ tot.first.strftime('%d/%m/%Y') }} — {{ tot.last.strftime('%d/%m/%Y') }}</div></div>{% endif %}
 </div>
 
+{% if view == 'docs' %}
+<div class="card"><div class="card-body">
+<div class="small text-muted mb-2">{{ n_docs|money }} فاتورة{% if n_docs > docs|length %} (يعرض أحدث {{ docs|length }}){% endif %} · اضغط على رقم الفاتورة لعرض أصنافها وتفاصيلها</div>
+<div class="table-responsive"><table class="tbl">
+{% if dataset == 'purchases' %}
+<tr><th>رقم الفاتورة</th><th>رقمها في المنظومة</th><th>التاريخ</th><th>المورد</th><th class="num">الأصناف</th><th>العملة</th><th class="num">القيمة بالعملة</th><th class="num">سعر الصرف</th><th class="num">الإجمالي بالدينار</th><th class="num">المصاريف</th><th class="num">التكلفة الكلية</th></tr>
+{% for d in docs %}<tr><td><a href="/reports/doc?g=p{{ p.id }}&doc={{ d.doc|urlencode }}&ds=purchases"><b>{{ d.doc }}</b></a></td><td>{{ d.sysno }}</td><td>{{ d.date.strftime('%d/%m/%Y') if d.date else '' }}</td>
+<td>{% if d.party %}<a href="/reports/statement?g=p{{ p.id }}&party={{ d.party|urlencode }}">{{ d.party }}</a>{% endif %}</td><td class="num">{{ d.lines }}</td><td>{{ d.currency or 'دينار' }}</td>
+<td class="num">{{ d.fx|money(2) }}</td><td class="num">{{ d.rate|money(4) if d.rate else '' }}</td><td class="num">{{ d.amount|money(0) }}</td><td class="num">{{ d.exp|money(0) }}</td><td class="num"><b>{{ d.total|money(0) }}</b></td></tr>
+{% else %}<tr><td colspan="11" class="empty">لا توجد فواتير</td></tr>{% endfor %}
+{% if docs %}<tr class="sum"><td colspan="4">الإجمالي ({{ n_docs }} فاتورة)</td><td class="num">{{ docs|sum(attribute='lines') }}</td><td></td><td></td><td></td>
+<td class="num">{{ tot.goods|money(0) }}</td><td class="num">{{ tot.exp|money(0) }}</td><td class="num">{{ (tot.goods + tot.exp)|money(0) }}</td></tr>{% endif %}
+{% else %}
+<tr><th>رقم الفاتورة</th><th>رقمها في المنظومة</th><th>التاريخ</th><th>الزبون</th><th class="num">الأصناف</th><th class="num">الكمية</th><th class="num">القيمة</th><th class="num">التكلفة</th><th class="num">الربح</th></tr>
+{% for d in docs %}<tr><td><a href="/reports/doc?g=p{{ p.id }}&doc={{ d.doc|urlencode }}&ds=sales"><b>{{ d.doc }}</b></a></td><td>{{ d.sysno }}</td><td>{{ d.date.strftime('%d/%m/%Y') if d.date else '' }}</td>
+<td>{% if d.party %}<a href="/reports/statement?g=p{{ p.id }}&party={{ d.party|urlencode }}">{{ d.party }}</a>{% endif %}</td><td class="num">{{ d.lines }}</td><td class="num">{{ d.qty|money(0) }}</td>
+<td class="num">{{ d.amount|money(0) }}</td><td class="num">{{ d.cost|money(0) }}</td><td class="num"><b>{{ d.profit|money(0) }}</b></td></tr>
+{% else %}<tr><td colspan="9" class="empty">لا توجد فواتير</td></tr>{% endfor %}
+{% if docs %}<tr class="sum"><td colspan="4">الإجمالي ({{ n_docs }} فاتورة)</td><td></td><td class="num">{{ tot.qty|money(0) }}</td><td class="num">{{ tot.amount|money(0) }}</td><td class="num">{{ tot.amount2|money(0) }}</td><td class="num">{{ (tot.amount - tot.amount2)|money(0) }}</td></tr>{% endif %}
+{% endif %}
+</table></div></div></div>
+{% else %}
 <div class="card"><div class="card-body"><div class="table-responsive"><table class="tbl">
 <tr>{% for f, s in spec.items() %}<th>{{ s[1] }}</th>{% endfor %}</tr>
 {% for r in rows %}<tr>{% for f, s in spec.items() %}{% set v = r[s[0]] %}
@@ -47,6 +79,7 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
 {% else %}<tr><td colspan="12" class="empty">لا توجد بيانات</td></tr>{% endfor %}
 {% if rows %}<tr class="sum">{% for f, s in spec.items() %}<td class="{% if s[0] in NUM_COLS %}num{% endif %}">{% if loop.first %}الإجمالي ({{ tot.count|money }} سجل){% elif s[0] in ('qty','amount','amount2') %}{{ tot[s[0]]|money(2) }}{% endif %}</td>{% endfor %}</tr>{% endif %}
 </table></div></div></div>
+{% endif %}
 
 <script>
 (function(){

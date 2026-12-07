@@ -84,12 +84,20 @@ def row_to_fact(project_id, dataset, row):
             vals[col] = parse_date(v)
         elif col in ("qty", "amount"):
             vals[col] = parse_num(v)
+        elif col == "code":
+            vals[col] = _txt(v, 80) or None
         elif col in ("amount2", "fx", "rate"):
             vals[col] = None if v in (None, "") else parse_num(v)
         else:
             vals[col] = _txt(v, 300 if col == "item" else (20 if col == "currency" else 250))
     if "doc" in vals:
         vals["doc"] = vals["doc"][:120]
+    # any column named x_<label> is kept as an extra attribute shown on documents and item pages
+    ext = {str(k)[2:].strip(): v for k, v in row.items() if str(k).lower().startswith("x_") and v not in (None, "") and str(v).strip() not in ("", "N/A")}
+    if ext:
+        import json as _json
+        vals["extra"] = _json.dumps({k: (v if isinstance(v, (int, float)) else str(v).strip()) for k, v in ext.items()},
+                                    ensure_ascii=False, default=str)[:4000]
     fp = hashlib.sha1(repr(sorted((k, str(v)) for k, v in vals.items())).encode()).hexdigest()
     return Fact(project_id=project_id, dataset=dataset, uid=make_uid(dataset, lower), h=fp,
                 synced_at=now(), **vals)

@@ -643,17 +643,65 @@ def _data_totals(qry, spec):
     return out
 
 
+def _doc_list(qry, dataset, limit=500):
+    """One row per invoice (purchases / sales), newest first."""
+    from sqlalchemy import case as _case
+    exp = func.coalesce(Fact.channel, "") == "مصاريف شراء"
+    if dataset == "purchases":
+        cols = [Fact.doc, func.min(Fact.date), func.max(_case((exp, None), else_=Fact.party)), func.max(_case((exp, None), else_=Fact.currency)),
+                func.sum(_case((exp, 0), else_=func.coalesce(Fact.fx, Fact.amount))), func.sum(_case((exp, 0), else_=Fact.amount)),
+                func.sum(_case((exp, Fact.amount), else_=0)), func.sum(_case((exp, 0), else_=1)), func.sum(Fact.qty), func.max(Fact.extra)]
+    else:
+        cols = [Fact.doc, func.min(Fact.date), func.max(Fact.party), func.max(Fact.currency), func.sum(Fact.amount),
+                func.sum(func.coalesce(Fact.amount2, 0)), func.count(Fact.id), func.sum(Fact.qty), func.max(Fact.extra)]
+    q2 = qry.order_by(None).with_entities(*cols).group_by(Fact.doc)
+    data = q2.order_by(func.min(Fact.date).desc(), Fact.doc.desc()).limit(limit).all()
+    n_docs = qry.order_by(None).with_entities(func.count(func.distinct(Fact.doc))).scalar() or 0
+    out = []
+    for r in data:
+        ex = {}
+        try:
+            ex = json.loads(r[-1] or "{}")
+        except ValueError:
+            pass
+        if dataset == "purchases":
+            doc, d, party, cur, fx, loc, e, n, qty, _ = r
+            fx, loc, e = float(fx or 0), float(loc or 0), float(e or 0)
+            out.append({"doc": doc, "date": d, "party": party or "", "currency": (cur or "").strip(), "fx": fx,
+                        "rate": loc / fx if fx else None, "amount": loc, "exp": e, "total": loc + e, "lines": int(n or 0),
+                        "qty": float(qty or 0), "sysno": ex.get("رقم الفاتورة في المنظومة", "")})
+        else:
+            doc, d, party, cur, amt, cost, n, qty, _ = r
+            amt, cost = float(amt or 0), float(cost or 0)
+            out.append({"doc": doc, "date": d, "party": party or "", "amount": amt, "cost": cost, "profit": amt - cost,
+                        "lines": int(n or 0), "qty": float(qty or 0), "sysno": ex.get("رقم الفاتورة في المنظومة", "")})
+    return out, n_docs
+
+
 @app.get("/projects/{pid}/data", response_class=HTMLResponse)
 def data_page(pid: int, request: Request, dataset: str = "sales", start: str = "", end: str = "", q: str = "",
-              item: str = "", party: str = "", db=Depends(get_db), u=Depends(user)):
+              item: str = "", party: str = "", view: str = "", db=Depends(get_db), u=Depends(user)):
     p = project_or_404(db, pid)
     if dataset not in DATASETS:
         dataset = "sales"
+    if dataset not in ("purchases", "sales"):
+        view = "lines"
+    view = view or "docs"
     qry = _data_query(db, pid, dataset, _d(start), _d(end), q, item.strip(), party.strip())
     tot = _data_totals(qry, DATASETS[dataset]["fields"])
-    rows = qry.limit(300).all()
+    docs, n_docs, rows = [], 0, []
+    if view == "docs":
+        docs, n_docs = _doc_list(qry, dataset)
+        if dataset == "purchases":
+            exp = func.coalesce(Fact.channel, "") == "مصاريف شراء"
+            from sqlalchemy import case as _case
+            g, e, fx = qry.order_by(None).with_entities(func.sum(_case((exp, 0), else_=Fact.amount)), func.sum(_case((exp, Fact.amount), else_=0)),
+                                                       func.sum(_case((exp, 0), else_=func.coalesce(Fact.fx, Fact.amount)))).one()
+            tot.update(goods=float(g or 0), exp=float(e or 0))
+    else:
+        rows = qry.limit(300).all()
     return render(request, "data.html", _db=db, p=p, dataset=dataset, rows=rows, total=tot["count"], tot=tot,
-                  start=start, end=end, q=q, item=item, party=party, NUM_COLS=NUM_COLS)
+                  start=start, end=end, q=q, item=item, party=party, NUM_COLS=NUM_COLS, view=view, docs=docs, n_docs=n_docs)
 
 
 @app.get("/projects/{pid}/suggest")

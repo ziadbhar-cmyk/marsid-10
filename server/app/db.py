@@ -94,6 +94,8 @@ class Fact(Base):
     currency = Column(String(20), default="")   # original currency of the movement ("" = local)
     fx = Column(Float, nullable=True)            # amount in the original currency
     rate = Column(Float, nullable=True)          # local units per one unit of the currency
+    code = Column(String(80), nullable=True)     # item code in the source system
+    extra = Column(Text, nullable=True)          # other attributes sent by the source (JSON: label -> value)
     h = Column(String(40), nullable=True)        # fingerprint of the row content, to skip unchanged rows on sync
     synced_at = Column(DateTime, default=now)
 
@@ -137,7 +139,7 @@ def init_db():
     # columns added after the first release
     from sqlalchemy import inspect, text
     have = {c["name"] for c in inspect(engine).get_columns("facts")}
-    adds = {"currency": "VARCHAR(20) DEFAULT ''", "fx": "FLOAT", "rate": "FLOAT", "h": "VARCHAR(40)"}
+    adds = {"currency": "VARCHAR(20) DEFAULT ''", "fx": "FLOAT", "rate": "FLOAT", "h": "VARCHAR(40)", "code": "VARCHAR(80)", "extra": "TEXT"}
     with engine.begin() as con:
         for name, typ in adds.items():
             if name not in have:
