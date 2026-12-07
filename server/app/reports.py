@@ -504,6 +504,157 @@ def item_card(sc, item):
                 col("وارد", "int"), col("صادر", "int"), col("الرصيد", "int")], rows, sc)
 
 
+# ================================================================== DOCUMENTS AND STATEMENTS
+
+
+DOC_DATASETS = ("purchases", "sales", "adjustments", "cash", "expenses", "stock_moves")
+
+
+def doc_detail(sc, doc, ds=""):
+    """Everything recorded under one document number: header, lines, purchase expenses, totals."""
+    order = [ds] if ds in DOC_DATASETS else list(DOC_DATASETS)
+    for d in order:
+        q = (select(Fact.date, Fact.branch, Fact.channel, Fact.party, Fact.item, Fact.qty, Fact.amount, Fact.amount2,
+                    Fact.currency, Fact.fx, Fact.rate, Fact.project_id)
+             .where(Fact.project_id.in_(sc.pids), Fact.dataset == d, Fact.doc == doc).order_by(Fact.id))
+        rows = sc.rows(q)
+        if rows:
+            break
+    else:
+        return None
+    out = {"doc": doc, "ds": d, "date": rows[0][0], "unit": sc.unit.get(rows[0][11], ""), "lines": [], "expenses": [],
+           "party": "", "branch": "", "currency": "", "rate": None}
+    if d == "purchases":
+        goods = [r for r in rows if (r[2] or "") != PEXP]
+        exps = [r for r in rows if (r[2] or "") == PEXP]
+        gtot = sum(float(r[6] or 0) for r in goods)
+        etot = sum(float(r[6] or 0) for r in exps)
+        if goods:
+            out.update(party=goods[0][3] or "", branch=goods[0][1] or "", currency=(goods[0][8] or "").strip(),
+                       rate=float(goods[0][10]) if goods[0][10] else None)
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in goods:
+            qty, amt = float(qty or 0), float(amt or 0)
+            fxv = float(fx) if fx is not None else amt
+            share = amt / gtot if gtot else 0
+            landed = amt + etot * share
+            out["lines"].append({"item": item, "qty": qty, "price": amt / qty if qty else None, "amount": amt,
+                                 "fx": fxv, "fx_price": fxv / qty if qty else None, "exp": etot * share,
+                                 "landed": landed, "landed_unit": landed / qty if qty else None, "branch": br})
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in exps:
+            txt = (item or "").replace("مصاريف: ", "", 1)
+            cat, _, desc = txt.partition(" — ")
+            out["expenses"].append({"cat": cat, "desc": desc, "party": party or "مدفوعة مباشرة", "amount": float(amt or 0)})
+        out["totals"] = {"goods": gtot, "goods_fx": sum(l["fx"] for l in out["lines"]), "exp": etot, "landed": gtot + etot,
+                         "qty": sum(l["qty"] for l in out["lines"]), "exp_pct": pct(etot, gtot)}
+    elif d == "sales":
+        out.update(party=rows[0][3] or "", branch=rows[0][1] or "", channel=rows[0][2] or "")
+        for dt, br, ch, party, item, qty, amt, cost, *_ in rows:
+            qty, amt = float(qty or 0), float(amt or 0)
+            c = float(cost) if cost is not None else None
+            out["lines"].append({"item": item, "qty": qty, "price": amt / qty if qty else None, "amount": amt, "cost": c,
+                                 "profit": amt - c if c is not None else None, "margin": pct(amt - c, amt) if c is not None else None})
+        amt = sum(l["amount"] for l in out["lines"])
+        cost = sum(l["cost"] or 0 for l in out["lines"])
+        out["totals"] = {"amount": amt, "cost": cost, "profit": amt - cost, "margin": pct(amt - cost, amt),
+                         "qty": sum(l["qty"] for l in out["lines"])}
+        out["internal"] = out["party"] in sc.internal
+    elif d == "adjustments":
+        r = rows[0]
+        out.update(party=r[3] or "", kind=r[2] or "", desc=r[4] or "", debit=float(r[6] or 0), credit=float(r[7] or 0),
+                   currency=(r[8] or "").strip(), fx=float(r[9]) if r[9] is not None else None, rate=float(r[10]) if r[10] else None)
+    else:
+        for dt, br, ch, party, item, qty, amt, a2, cur, fx, rate, pid in rows:
+            out["lines"].append({"branch": br, "kind": ch, "party": party, "item": item, "qty": float(qty or 0),
+                                 "amount": float(amt or 0), "amount2": float(a2 or 0)})
+        out["party"] = rows[0][3] or ""
+    return out
+
+
+def statement(sc, party):
+    """Account statement of one party: opening balance, every movement with a running balance, closing balance.
+    Debit (+) = the party owes us; credit (-) = we owe the party."""
+    def rows(ds, cols, start=None, end=None):
+        q = select(*cols).where(Fact.project_id.in_(sc.pids), Fact.dataset == ds, Fact.party == party)
+        if start:
+            q = q.where(Fact.date >= start)
+        if end:
+            q = q.where(Fact.date <= end)
+        return sc.rows(q.order_by(Fact.date, Fact.id))
+
+    kinds = [kind_words(ch) for ch, in rows("balances", [Fact.channel])]
+    kind = kinds[0] if kinds else "c"
+    now_bal = 0.0
+    for a, ch in rows("balances", [Fact.amount, Fact.channel]):
+        now_bal += (-1 if kind_words(ch) == "s" else 1) * float(a or 0)
+    moves = []
+    for d, doc, item, a, cur, fx in rows("sales", [Fact.date, Fact.doc, Fact.item, Fact.amount, Fact.currency, Fact.fx]):
+        moves.append([d, doc, "فاتورة بيع" if float(a or 0) >= 0 else "مردود بيع", "", float(a or 0)])
+    pdocs = defaultdict(lambda: [None, 0.0, 0.0, "", None])
+    for d, doc, ch, a, cur, fx in rows("purchases", [Fact.date, Fact.doc, Fact.channel, Fact.amount, Fact.currency, Fact.fx]):
+        x = pdocs[(doc, ch == PEXP)]
+        x[0] = x[0] or d
+        x[1] += float(a or 0)
+        x[2] += float(fx) if fx is not None else float(a or 0)
+        x[3] = (cur or "").strip() or x[3]
+    for (doc, is_exp), (d, a, fx, cur, _) in pdocs.items():
+        desc = (f"{fx:,.0f} {cur}" if cur else "")
+        moves.append([d, doc, "مصاريف على فاتورة شراء" if is_exp else "فاتورة شراء", desc, -a])
+    for d, doc, ch, item, i, o, cur, fx in rows("cash", [Fact.date, Fact.doc, Fact.channel, Fact.item, Fact.amount,
+                                                       func.coalesce(Fact.amount2, 0), Fact.currency, Fact.fx]):
+        i, o = float(i or 0), float(o or 0)
+        if kind == "e" and ch and "رواتب" in ch:
+            continue
+        cur = (cur or "").strip()
+        desc = (item or "") + (f" ({float(fx):,.0f} {cur})" if cur and fx is not None else "")
+        if i:
+            moves.append([d, doc, "إيصال قبض", desc, -i])
+        if o:
+            moves.append([d, doc, "إذن صرف", desc, o])
+    for d, doc, item, dr, cr, cur, fx in rows("adjustments", [Fact.date, Fact.doc, Fact.item, Fact.amount,
+                                                             func.coalesce(Fact.amount2, 0), Fact.currency, Fact.fx]):
+        cur = (cur or "").strip()
+        desc = (item or "") + (f" ({float(fx):,.0f} {cur})" if cur and fx is not None else "")
+        moves.append([d, doc, "إيصال تعديل", desc, float(dr or 0) - float(cr or 0)])
+    moves.sort(key=lambda m: (m[0] or date(1900, 1, 1), m[1] or ""))
+    after = sum(m[4] for m in moves if m[0] and m[0] >= sc.start)
+    opening = now_bal - after
+    out_rows = [[None, "", "رصيد أول المدة", "", None, None, opening]]
+    bal, dr_t, cr_t = opening, 0.0, 0.0
+    for d, doc, kind_lbl, desc, v in moves:
+        if not d or d < sc.start or d > sc.end:
+            continue
+        bal += v
+        dr_t += v if v > 0 else 0
+        cr_t += -v if v < 0 else 0
+        out_rows.append([d, doc, kind_lbl, desc, v if v > 0 else None, -v if v < 0 else None, bal])
+    styles = ["sub"] + [""] * (len(out_rows) - 1)
+    who = {"s": "مورد", "e": "موظف"}.get(kind, "عميل")
+    sign = "مدين (عليه لنا)" if bal > 0.005 else "دائن (له علينا)" if bal < -0.005 else "مسدد"
+    r = rep("statement", f"كشف حساب: {party}",
+            [col("التاريخ", "date"), col("المستند", "text"), col("البيان", "text"), col("التفاصيل", "text"),
+             col("مدين"), col("دائن"), col("الرصيد")], out_rows, sc,
+            ["", "", "رصيد آخر المدة", sign, dr_t, cr_t, bal], styles=styles,
+            subtitle=f"{who} · {sc.period_text} · الرصيد الموجب مدين والسالب دائن",
+            notes=["رصيد أول المدة محسوب من الرصيد الحالي في المنظومة مع خصم الحركات من بداية الفترة."
+                   + (" رواتب الموظف لا تظهر هنا (تُسجل في المنظومة كاستحقاق)." if kind == "e" else "")])
+    r["party"] = party
+    return r
+
+
+def sales_invoices(sc, limit=3000):
+    q = (sc.base([Fact.doc, func.min(Fact.date), func.max(Fact.party), func.count(Fact.id), func.sum(Fact.qty), func.sum(Fact.amount),
+                  func.sum(func.coalesce(Fact.amount2, 0))], "sales").group_by(Fact.doc).order_by(func.min(Fact.date), Fact.doc))
+    data = sc.rows(q)
+    rows = [[doc, d, party or "", int(n or 0), float(qt or 0), float(a or 0), float(c or 0), float(a or 0) - float(c or 0),
+             pct(float(a or 0) - float(c or 0), float(a or 0))] for doc, d, party, n, qt, a, c in data[:limit]]
+    return rep("sales_invoices", "فواتير المبيعات",
+               [col("رقم الفاتورة", "text"), col("التاريخ", "date"), col("الزبون", "text"), col("الأصناف", "int"), col("الكمية", "int"),
+                col("القيمة"), col("التكلفة"), col("الربح"), col("الهامش", "pct")], rows, sc,
+               ["المجموع", f"{len(data)} فاتورة", "", sum(r[3] for r in rows), sum(r[4] for r in rows), sum(r[5] for r in rows),
+                sum(r[6] for r in rows), sum(r[7] for r in rows), pct(sum(r[7] for r in rows), sum(r[5] for r in rows))],
+               notes=[] if len(data) <= limit else [f"يظهر أول {limit} فاتورة. ضيّق الفترة لعرض الباقي."])
+
+
 # ================================================================== PURCHASES
 
 
@@ -1159,6 +1310,7 @@ def summary(sc):
 
 MODULES = OrderedDict([
     ("sales", {"title": "المبيعات", "group": "op", "reports": [
+        ("sales_invoices", "فواتير المبيعات", lambda sc: sales_invoices(sc)),
         ("sales_items", "مبيعات الأصناف", lambda sc: sales_items(sc)),
         ("sales_customers", "مبيعات الزبائن", lambda sc: sales_customers(sc)),
         ("sales_month", "المبيعات الشهرية", lambda sc: sales_period(sc, "month")),
@@ -1222,7 +1374,7 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "internal", "adjustments", "expenses"]
 
 
-FULL_SKIP = {"purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 

@@ -7,6 +7,7 @@ import secrets
 import time
 import uuid
 import zipfile
+from urllib.parse import quote
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -143,6 +144,10 @@ def rkey(key):
 
 
 templates.env.globals.update(fmt_money=lambda v: rfmt(v, "money"))
+templates.env.globals.update(
+    DOC_LABELS={"رقم الفاتورة", "الفاتورة", "رقم الإيصال", "المستند"},
+    PARTY_LABELS={"المورد", "المورد / الطرف", "الطرف", "الزبون", "الدائن", "الموظف", "على حساب", "العميل"},
+    NO_PARTY={"مصاريف بدون طرف (مدفوعة مباشرة)", "مدفوعة مباشرة", "غير محدد", "المجموع"})
 templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES, col_widths=col_widths, density=density,
                              FULL_ORDER=R.FULL_ORDER)
 
@@ -901,6 +906,34 @@ def report_item(request: Request, g: str = "", item: str = "", start: str = "", 
     keep = {"g": sc.group["id"], "item": item}
     from urllib.parse import urlencode
     return render(request, "report_view.html", _db=db, sc=sc, sections=[("المخزون", [r])], heading=r["title"], keep=keep,
+                  qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
+
+
+@app.get("/reports/doc", response_class=HTMLResponse)
+def report_doc(request: Request, g: str = "", doc: str = "", ds: str = "", db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, "", "", "month")
+    d = R.doc_detail(sc, doc, ds) if sc and doc else None
+    if not d:
+        raise HTTPException(404, "المستند غير موجود")
+    if d["ds"] == "cash":
+        return RedirectResponse(f"/reports/voucher?g={sc.group['id']}&doc={quote(doc)}", status_code=303)
+    return render(request, "doc_view.html", _db=db, sc=sc, d=d)
+
+
+@app.get("/reports/statement", response_class=HTMLResponse)
+def report_statement(request: Request, g: str = "", party: str = "", start: str = "", end: str = "", gran: str = "month",
+                     db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    if not sc or not party:
+        raise HTTPException(404)
+    if not start:
+        sc.start = date(2000, 1, 1)
+        first = db.execute(select(func.min(Fact.date)).where(Fact.project_id.in_(sc.pids), Fact.party == party)).scalar()
+        sc.start = first or sc.start
+    r = R.statement(sc, party)
+    keep = {"g": sc.group["id"], "party": party}
+    from urllib.parse import urlencode
+    return render(request, "report_view.html", _db=db, sc=sc, sections=[("كشف حساب", [r])], heading=r["title"], keep=keep,
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
 
 

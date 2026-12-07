@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+{% set g = sc.group.id %}
+{% set titles = {'purchases': 'فاتورة شراء', 'sales': ('مردود بيع' if d.ds == 'sales' and d.totals.amount < 0 else 'فاتورة بيع'), 'adjustments': 'إيصال تعديل', 'expenses': 'مصروف', 'stock_moves': 'حركة مخزون'} %}
+<style>
+.doc-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.doc-head .f{background:#fff;border:1px solid #E2E6EA;border-radius:8px;padding:8px 12px}
+.doc-head .l{font-size:12px;color:#5B6B78}.doc-head .v{font-size:15px;font-weight:700}
+.kp{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 14px}
+.kp .t{background:#fff;border:1px solid #E2E6EA;border-top:3px solid #0F766E;border-radius:8px;padding:8px 14px;min-width:160px}
+.kp .t.o{border-top-color:#E07B39}.kp .t.b{border-top-color:#2F5D8A}
+.kp .l{font-size:12px;color:#5B6B78}.kp .v{font-size:19px;font-weight:700;direction:ltr;text-align:right}
+tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
+@media print{.no-print,nav,header,.sidebar{display:none!important}body{background:#fff}.card{border:0;box-shadow:none}}
+</style>
+<div class="top">
+  <div><h1>{{ titles.get(d.ds, 'مستند') }} {{ d.doc }}</h1>
+  <div class="sub">{{ d.unit }}{% if d.date %} · {{ d.date.strftime('%d/%m/%Y') }}{% endif %}</div></div>
+  <div class="d-flex gap-2 no-print">
+    <button class="btn btn-sm btn-brand" onclick="window.print()"><i class="bi bi-printer"></i> طباعة</button>
+    <a class="btn btn-sm btn-outline-secondary" href="javascript:history.back()">رجوع</a>
+  </div>
+</div>
+
+<div class="doc-head">
+  {% if d.party %}<div class="f"><div class="l">{{ 'المورد' if d.ds == 'purchases' else 'الزبون' if d.ds == 'sales' else 'الطرف' }}</div>
+    <div class="v"><a href="/reports/statement?g={{ g }}&party={{ d.party|urlencode }}">{{ d.party }}</a></div></div>{% endif %}
+  <div class="f"><div class="l">التاريخ</div><div class="v">{{ d.date.strftime('%d/%m/%Y') if d.date else '—' }}</div></div>
+  {% if d.branch %}<div class="f"><div class="l">المخزن / الفرع</div><div class="v">{{ d.branch }}</div></div>{% endif %}
+  {% if d.ds == 'purchases' %}<div class="f"><div class="l">العملة وسعر الصرف</div><div class="v">{{ d.currency or 'دينار' }}{% if d.currency and d.rate %} · {{ fmt(d.rate, 'rate') }}{% endif %}</div></div>{% endif %}
+  {% if d.ds == 'sales' and d.internal %}<div class="f" style="border-color:#E07B39"><div class="l">نوع الحركة</div><div class="v">إذن صرف للمحل بالتكلفة</div></div>{% endif %}
+</div>
+
+{% if d.ds == 'purchases' %}
+<div class="kp">
+  <div class="t"><div class="l">البضاعة بالدينار</div><div class="v">{{ fmt_money(d.totals.goods) }}</div></div>
+  {% if d.currency %}<div class="t b"><div class="l">البضاعة بال{{ d.currency }}</div><div class="v">{{ fmt_money(d.totals.goods_fx) }}</div></div>{% endif %}
+  <div class="t o"><div class="l">مصاريف الفاتورة</div><div class="v">{{ fmt_money(d.totals.exp) }}</div></div>
+  <div class="t"><div class="l">التكلفة الكلية</div><div class="v">{{ fmt_money(d.totals.landed) }}</div></div>
+  <div class="t b"><div class="l">نسبة المصاريف</div><div class="v">{{ fmt(d.totals.exp_pct, 'pct') }}</div></div>
+</div>
+<div class="card mb-3"><div class="card-body"><h5>الأصناف ({{ d.lines|length }})</h5>
+<div class="table-responsive"><table class="tbl">
+<tr><th>#</th><th>الصنف</th><th class="num">الكمية</th>{% if d.currency %}<th class="num">سعر الوحدة بال{{ d.currency }}</th><th class="num">القيمة بال{{ d.currency }}</th>{% endif %}
+<th class="num">سعر الوحدة بالدينار</th><th class="num">القيمة بالدينار</th><th class="num">نصيبه من المصاريف</th><th class="num">التكلفة بعد المصاريف</th><th class="num">تكلفة الوحدة النهائية</th></tr>
+{% for l in d.lines %}<tr><td>{{ loop.index }}</td><td><a href="/reports/item?g={{ g }}&item={{ l.item|urlencode }}">{{ l.item }}</a></td><td class="num">{{ fmt(l.qty, 'int') }}</td>
+{% if d.currency %}<td class="num">{{ fmt(l.fx_price, 'rate') }}</td><td class="num">{{ fmt_money(l.fx) }}</td>{% endif %}
+<td class="num">{{ fmt(l.price, 'rate') }}</td><td class="num">{{ fmt_money(l.amount) }}</td><td class="num">{{ fmt_money(l.exp) }}</td><td class="num">{{ fmt_money(l.landed) }}</td><td class="num">{{ fmt(l.landed_unit, 'rate') }}</td></tr>{% endfor %}
+<tr class="sum"><td></td><td>الإجمالي</td><td class="num">{{ fmt(d.totals.qty, 'int') }}</td>{% if d.currency %}<td></td><td class="num">{{ fmt_money(d.totals.goods_fx) }}</td>{% endif %}
+<td></td><td class="num">{{ fmt_money(d.totals.goods) }}</td><td class="num">{{ fmt_money(d.totals.exp) }}</td><td class="num">{{ fmt_money(d.totals.landed) }}</td><td></td></tr>
+</table></div>
+<div class="small text-muted mt-2">• مصاريف الفاتورة موزعة على الأصناف حسب قيمة كل صنف.</div>
+</div></div>
+<div class="card mb-3"><div class="card-body"><h5>مصاريف الفاتورة ({{ d.expenses|length }})</h5>
+{% if d.expenses %}<div class="table-responsive"><table class="tbl">
+<tr><th>#</th><th>البند</th><th>البيان</th><th>على حساب</th><th class="num">القيمة</th></tr>
+{% for e in d.expenses %}<tr><td>{{ loop.index }}</td><td>{{ e.cat }}</td><td>{{ e.desc }}</td>
+<td>{% if e.party != 'مدفوعة مباشرة' %}<a href="/reports/statement?g={{ g }}&party={{ e.party|urlencode }}">{{ e.party }}</a>{% else %}{{ e.party }}{% endif %}</td><td class="num">{{ fmt_money(e.amount) }}</td></tr>{% endfor %}
+<tr class="sum"><td></td><td colspan="3">الإجمالي</td><td class="num">{{ fmt_money(d.totals.exp) }}</td></tr>
+</table></div>{% else %}<div class="text-muted">لا توجد مصاريف مسجلة على هذه الفاتورة.</div>{% endif %}
+</div></div>
+
+{% elif d.ds == 'sales' %}
+<div class="kp">
+  <div class="t"><div class="l">القيمة</div><div class="v">{{ fmt_money(d.totals.amount) }}</div></div>
+  <div class="t o"><div class="l">التكلفة</div><div class="v">{{ fmt_money(d.totals.cost) }}</div></div>
+  <div class="t"><div class="l">الربح</div><div class="v">{{ fmt_money(d.totals.profit) }}</div></div>
+  <div class="t b"><div class="l">الهامش</div><div class="v">{{ fmt(d.totals.margin, 'pct') }}</div></div>
+</div>
+<div class="card mb-3"><div class="card-body"><h5>الأصناف ({{ d.lines|length }})</h5>
+<div class="table-responsive"><table class="tbl">
+<tr><th>#</th><th>الصنف</th><th class="num">الكمية</th><th class="num">سعر الوحدة</th><th class="num">القيمة</th><th class="num">التكلفة</th><th class="num">الربح</th><th class="num">الهامش</th></tr>
+{% for l in d.lines %}<tr><td>{{ loop.index }}</td><td><a href="/reports/item?g={{ g }}&item={{ l.item|urlencode }}">{{ l.item }}</a></td><td class="num">{{ fmt(l.qty, 'int') }}</td>
+<td class="num">{{ fmt(l.price, 'rate') }}</td><td class="num">{{ fmt_money(l.amount) }}</td><td class="num">{{ fmt_money(l.cost) }}</td><td class="num">{{ fmt_money(l.profit) }}</td><td class="num">{{ fmt(l.margin, 'pct') }}</td></tr>{% endfor %}
+<tr class="sum"><td></td><td>الإجمالي</td><td class="num">{{ fmt(d.totals.qty, 'int') }}</td><td></td><td class="num">{{ fmt_money(d.totals.amount) }}</td><td class="num">{{ fmt_money(d.totals.cost) }}</td><td class="num">{{ fmt_money(d.totals.profit) }}</td><td class="num">{{ fmt(d.totals.margin, 'pct') }}</td></tr>
+</table></div></div></div>
+
+{% elif d.ds == 'adjustments' %}
+<div class="card mb-3"><div class="card-body"><table class="tbl">
+<tr><td style="width:180px">النوع</td><td>{{ d.kind or '—' }}</td></tr>
+<tr><td>البيان</td><td>{{ d.desc or '—' }}</td></tr>
+<tr><td>مدين (عليه لنا)</td><td class="num">{{ fmt_money(d.debit) }}</td></tr>
+<tr><td>دائن (له علينا)</td><td class="num">{{ fmt_money(d.credit) }}</td></tr>
+{% if d.currency %}<tr><td>بالعملة الأصلية</td><td>{{ fmt_money(d.fx) }} {{ d.currency }} بسعر صرف {{ fmt(d.rate, 'rate') }}</td></tr>{% endif %}
+</table></div></div>
+
+{% else %}
+<div class="card mb-3"><div class="card-body"><div class="table-responsive"><table class="tbl">
+<tr><th>#</th><th>البيان</th><th>النوع</th><th>المخزن / الفرع</th><th class="num">الكمية</th><th class="num">القيمة</th></tr>
+{% for l in d.lines %}<tr><td>{{ loop.index }}</td><td>{{ l.item }}</td><td>{{ l.kind }}</td><td>{{ l.branch }}</td><td class="num">{{ fmt(l.qty, 'int') }}</td><td class="num">{{ fmt_money(l.amount) }}</td></tr>{% endfor %}
+</table></div></div></div>
+{% endif %}
+{% endblock %}
