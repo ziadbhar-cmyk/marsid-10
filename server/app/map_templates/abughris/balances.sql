@@ -38,6 +38,11 @@ FROM (
                         CASE WHEN ISNULL(b.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(b.RATE, 0), 1) END AS rate) k
     WHERE b.BL_STATUES IN (1, 2)
     UNION ALL
+    -- purchase invoice expenses owed to a party (shipping, customs, commissions)
+    SELECT e.CUST_ID, N'', -e.EXPENCES_VALUE, -e.EXPENCES_VALUE
+    FROM BUY_INVOICE_EXPENCES e JOIN BUY_INVOICE b ON b.B_ID = e.B_ID
+    WHERE b.B_STATUES IN (1, 2) AND ISNULL(e.CUST_ID, 0) > 1
+    UNION ALL
     -- purchases: price in the invoice currency, local = foreign * rate
     SELECT b.CUST_ID, k.cur, -x.fx * k.rate, -x.fx
     FROM BUY_ITEMS bi JOIN BUY_INVOICE b ON b.B_ID = bi.B_ID

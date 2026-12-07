@@ -33,6 +33,7 @@ DATASETS = {
             "doc_no": ("doc", "رقم الفاتورة", True),
             "branch": ("branch", "الفرع / المخزن", False),
             "supplier": ("party", "المورد", False),
+            "kind": ("channel", "نوع السطر (بضاعة / مصاريف شراء)", False),
             "item": ("item", "الصنف", False),
             "qty": ("qty", "الكمية", False),
             "amount": ("amount", "القيمة", True),
@@ -102,6 +103,23 @@ DATASETS = {
             "cost": ("amount", "القيمة بالتكلفة (+ / -)", False),
         },
         "key": ["doc_no", "item", "line"],
+    },
+    "adjustments": {
+        "label": "إيصالات التعديل وتسويات الحسابات",
+        "kind": "flow",
+        "fields": {
+            "date": ("date", "التاريخ", True),
+            "doc_no": ("doc", "رقم الإيصال", True),
+            "party_type": ("channel", "النوع: عميل / مورد / موظف", False),
+            "party": ("party", "الطرف", True),
+            "description": ("item", "البيان", False),
+            "debit": ("amount", "مدين (يزيد ما عليه لنا)", False),
+            "credit": ("amount2", "دائن (يزيد ما له علينا)", False),
+            "currency": ("currency", "العملة الأصلية (فارغ = محلية)", False),
+            "amount_fx": ("fx", "القيمة بالعملة الأصلية", False),
+            "rate": ("rate", "سعر الصرف", False),
+        },
+        "key": ["doc_no", "party", "line"],
     },
     "stock": {
         "label": "المخزون (لقطة حالية)",
@@ -200,6 +218,11 @@ WHERE t.TransDate >= {since}""",
     p.ProducedQty AS qty, p.TotalCost AS cost, p.OrderDate AS _wm
 FROM ProductionOrders p
 WHERE p.OrderDate >= {since}""",
+    "adjustments": """SELECT
+    a.ID AS line, a.AdjDate AS date, a.VoucherNo AS doc_no, a.PartyName AS party,
+    a.Notes AS description, a.Debit AS debit, a.Credit AS credit, a.AdjDate AS _wm
+FROM BalanceAdjustments a
+WHERE a.AdjDate >= {since}""",
     "stock": """-- لقطة كاملة: تُستبدل كل مرة (بدون {since})
 SELECT i.ItemName AS item, s.StoreName AS warehouse, s.Qty AS qty, s.Qty * i.Cost AS value
 FROM ItemStock s JOIN Items i ON i.ID = s.ItemID
