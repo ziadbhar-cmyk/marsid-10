@@ -97,7 +97,7 @@ class Scope:
         q = select(*cols).where(Fact.project_id.in_(self.pids), Fact.dataset == ds)
         if dated:
             q = q.where(Fact.date >= (start or self.start), Fact.date <= (end or self.end))
-        if self.internal and ds in ("sales", "purchases", "balances"):
+        if self.internal and ds in ("sales", "purchases", "balances", "adjustments"):
             q = q.where(Fact.party.notin_(self.internal))
         return q
 
@@ -198,7 +198,7 @@ def _flows_after(sc):
     if getattr(sc, "_fa", None) is not None:
         return sc._fa
     after, far = sc.end + timedelta(days=1), date(2999, 12, 31)
-    fa = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0])   # sales, purchases, cash_in, cash_out, salary payments
+    fa = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])   # sales, purchases, cash_in, cash_out, salary payments, adjustments (debit - credit)
     for ds, idx in (("sales", 0), ("purchases", 1)):
         for party, a in sc.rows(sc.base([Fact.party, func.sum(Fact.amount)], ds, start=after, end=far).group_by(Fact.party)):
             fa[party][idx] += float(a or 0)
@@ -211,6 +211,10 @@ def _flows_after(sc):
         fa[party][3] += float(o or 0)
         if ch and "رواتب" in ch:
             fa[party][4] += float(o or 0)
+    q = sc.base([Fact.party, func.sum(Fact.amount - func.coalesce(Fact.amount2, 0))], "adjustments", start=after, end=far).group_by(Fact.party)
+    for party, a in sc.rows(q):
+        if party not in sc.internal:
+            fa[party][5] += float(a or 0)
     sc._fa = fa
     return fa
 
@@ -230,13 +234,13 @@ def bal_list(sc, kind):
         for party in [p for p, k in kinds.items() if k == kind]:
             if party not in fa:
                 continue
-            sa, pu, ci, co, sal = fa[party]
+            sa, pu, ci, co, sal, adj = fa[party]
             if kind == "c":
-                agg[party] -= sa - ci + co - pu
+                agg[party] -= sa - ci + co - pu + adj
             elif kind == "s":
-                agg[party] -= pu - co + ci - sa
+                agg[party] -= pu - co + ci - sa - adj
             elif kind == "e":
-                agg[party] -= (co - sal) - ci
+                agg[party] -= (co - sal) - ci + adj
     return sorted(((k, v) for k, v in agg.items() if abs(v) > 0.005), key=lambda kv: -kv[1])
 
 
@@ -245,6 +249,10 @@ def as_of_text(sc):
 
 
 LOCAL = "دينار"
+
+
+def fmt_n(v):
+    return f"{float(v or 0):,.0f}"
 
 
 def cur_name(c):
@@ -497,75 +505,143 @@ def item_card(sc, item):
 # ================================================================== PURCHASES
 
 
+PEXP = "مصاريف شراء"
+
+
+def _is_exp():
+    return func.coalesce(Fact.channel, "") == PEXP
+
+
 def purchases_period(sc, gran=None):
     gran = gran or sc.gran
-    q = sc.base([Fact.date, func.sum(Fact.amount), func.count(func.distinct(Fact.doc))], "purchases").group_by(Fact.date)
-    agg = by_period(sc.rows(q), gran, 2)
-    rows, labels, vals = [], [], []
+    q = sc.base([Fact.date, func.sum(case((_is_exp(), 0), else_=Fact.amount)), func.sum(case((_is_exp(), Fact.amount), else_=0)),
+                 func.count(func.distinct(Fact.doc))], "purchases").group_by(Fact.date)
+    agg = by_period(sc.rows(q), gran, 3)
+    rows, labels, vg, ve = [], [], [], []
     for k in period_keys(sc.start, sc.end, gran):
-        v, n = agg.get(k, [0, 0])
-        rows.append([period_label(k, gran), int(n), v])
-        labels.append(period_label(k, gran)); vals.append(v)
+        g, e, n = agg.get(k, [0, 0, 0])
+        rows.append([period_label(k, gran), int(n), g, e, g + e])
+        labels.append(period_label(k, gran)); vg.append(g); ve.append(e)
     return rep(f"purchases_{gran}", "المشتريات حسب الفترة",
-               [col("الفترة", "text"), col("الفواتير", "int"), col("القيمة")], rows, sc,
-               ["المجموع", sum(r[1] for r in rows), sum(vals)],
-               chart={"type": "bar", "labels": labels, "series": [{"name": "المشتريات", "values": vals}]})
+               [col("الفترة", "text"), col("الفواتير", "int"), col("البضاعة"), col("مصاريف الشراء"), col("الإجمالي")], rows, sc,
+               ["المجموع", sum(r[1] for r in rows), sum(vg), sum(ve), sum(vg) + sum(ve)],
+               chart={"type": "bar", "labels": labels, "series": [{"name": "البضاعة", "values": vg}, {"name": "مصاريف الشراء", "values": ve}]},
+               notes=["مصاريف الشراء: شحن وجمرك وعمولات ونقل مسجلة على فواتير الشراء، تدخل في تكلفة البضاعة."] if any(ve) else [])
 
 
 def purchases_suppliers(sc):
-    q = (sc.base([Fact.party, func.count(func.distinct(Fact.doc)), func.sum(Fact.amount), func.max(Fact.date)], "purchases")
+    q = (sc.base([Fact.party, func.count(func.distinct(Fact.doc)), func.sum(case((_is_exp(), 0), else_=Fact.amount)),
+                  func.sum(case((_is_exp(), Fact.amount), else_=0)), func.max(Fact.date)], "purchases")
          .group_by(Fact.party).order_by(func.sum(Fact.amount).desc()))
     data = sc.rows(q)
-    tot = sum(float(r[2] or 0) for r in data)
-    rows = [[i, p or "غير محدد", int(n or 0), float(a or 0), pct(float(a or 0), tot), last]
-            for i, (p, n, a, last) in enumerate(data, 1)]
+    tot = sum(float(g or 0) + float(e or 0) for _, _, g, e, _ in data)
+    rows = [[i, p or "مصاريف بدون طرف (مدفوعة مباشرة)", int(n or 0), float(g or 0), float(e or 0), float(g or 0) + float(e or 0),
+             pct(float(g or 0) + float(e or 0), tot), last] for i, (p, n, g, e, last) in enumerate(data, 1)]
     return rep("purchases_suppliers", "المشتريات حسب المورد",
-               [col("#", "int"), col("المورد", "text"), col("الفواتير", "int"), col("القيمة"), col("الحصة", "pct"),
-                col("آخر فاتورة", "date")], rows, sc, ["", "المجموع", sum(r[2] for r in rows), tot, 1.0 if tot else None, None],
-               chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "المشتريات", "values": [r[3] for r in rows[:10]]}]})
+               [col("#", "int"), col("المورد / الطرف", "text"), col("الفواتير", "int"), col("البضاعة"), col("مصاريف الشراء"), col("الإجمالي"),
+                col("الحصة", "pct"), col("آخر فاتورة", "date")], rows, sc,
+               ["", "المجموع", sum(r[2] for r in rows), sum(r[3] for r in rows), sum(r[4] for r in rows), tot, 1.0 if tot else None, None],
+               chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "الإجمالي", "values": [r[5] for r in rows[:10]]}]})
 
 
 def purchases_currency(sc):
     q = (sc.base([Fact.currency, func.count(func.distinct(Fact.doc)), func.sum(func.coalesce(Fact.fx, Fact.amount)), func.sum(Fact.amount)],
-                 "purchases").group_by(Fact.currency))
+                 "purchases").where(~_is_exp()).group_by(Fact.currency))
     rows = []
     for cur, n, fx, loc in sc.rows(q):
         fx, loc = float(fx or 0), float(loc or 0)
         rows.append([cur_name(cur), int(n or 0), fx, loc / fx if fx else None, loc])
     rows.sort(key=lambda r: -r[4])
+    (e,), = sc.rows(sc.base([func.sum(Fact.amount)], "purchases").where(_is_exp()))
+    e = float(e or 0)
+    if e:
+        rows.append(["مصاريف الشراء (بالدينار)", None, e, 1.0, e])
     tot = sum(r[4] for r in rows)
     for r in rows:
         r.append(pct(r[4], tot))
     return rep("purchases_currency", "المشتريات حسب العملة",
                [col("العملة", "text"), col("الفواتير", "int"), col("القيمة بالعملة"), col("متوسط سعر الصرف", "rate"),
                 col("القيمة بالدينار"), col("الحصة", "pct")], rows, sc,
-               ["المجموع", sum(r[1] for r in rows), None, None, tot, 1.0 if tot else None],
+               ["المجموع", None, None, None, tot, 1.0 if tot else None],
                chart={"type": "hbar", "labels": [r[0] for r in rows], "series": [{"name": "بالدينار", "values": [r[4] for r in rows]}]})
 
 
 def purchases_invoices(sc, limit=2000):
-    q = (sc.base([Fact.doc, func.min(Fact.date), func.max(Fact.party), func.max(Fact.currency),
-                  func.sum(func.coalesce(Fact.fx, Fact.amount)), func.sum(Fact.amount)], "purchases")
+    q = (sc.base([Fact.doc, func.min(Fact.date), func.max(case((_is_exp(), None), else_=Fact.party)), func.max(case((_is_exp(), None), else_=Fact.currency)),
+                  func.sum(case((_is_exp(), 0), else_=func.coalesce(Fact.fx, Fact.amount))), func.sum(case((_is_exp(), 0), else_=Fact.amount)),
+                  func.sum(case((_is_exp(), Fact.amount), else_=0))], "purchases")
          .group_by(Fact.doc).order_by(func.min(Fact.date), Fact.doc))
     data = sc.rows(q)
     rows = []
-    for doc, d, party, cur, fx, loc in data[:limit]:
-        fx, loc = float(fx or 0), float(loc or 0)
-        rows.append([doc, d, party or "", cur_name(cur), fx, loc / fx if fx else None, loc])
-    return rep("purchases_invoices", "فواتير الشراء بالعملتين",
+    for doc, d, party, cur, fx, loc, ex in data[:limit]:
+        fx, loc, ex = float(fx or 0), float(loc or 0), float(ex or 0)
+        rows.append([doc, d, party or "", cur_name(cur), fx, loc / fx if fx else None, loc, ex, loc + ex, pct(ex, loc)])
+    return rep("purchases_invoices", "فواتير الشراء بالعملتين مع مصاريفها",
                [col("رقم الفاتورة", "text"), col("التاريخ", "date"), col("المورد", "text"), col("العملة", "text"),
-                col("القيمة بالعملة"), col("سعر الصرف", "rate"), col("القيمة بالدينار")], rows, sc,
-               ["المجموع", f"{len(data)} فاتورة", "", "", None, None, sum(r[6] for r in rows)],
+                col("البضاعة بالعملة"), col("سعر الصرف", "rate"), col("البضاعة بالدينار"), col("مصاريف الشراء"), col("التكلفة الكلية"),
+                col("نسبة المصاريف", "pct")], rows, sc,
+               ["المجموع", f"{len(data)} فاتورة", "", "", None, None, sum(r[6] for r in rows), sum(r[7] for r in rows), sum(r[8] for r in rows),
+                pct(sum(r[7] for r in rows), sum(r[6] for r in rows))],
                notes=[] if len(data) <= limit else [f"يظهر أول {limit} فاتورة. ضيّق الفترة لعرض الباقي."])
 
 
+def purchases_expenses(sc, limit=3000):
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.item, Fact.amount], "purchases").where(_is_exp())
+         .order_by(Fact.date, Fact.doc))
+    data = sc.rows(q)
+    by = defaultdict(float)
+    rows = []
+    for doc, d, party, item, a in data:
+        txt = (item or "").replace("مصاريف: ", "", 1)
+        cat, _, desc = txt.partition(" — ")
+        by[cat or "أخرى"] += float(a or 0)
+        if len(rows) < limit:
+            rows.append([doc, d, cat, party or "مدفوعة مباشرة", desc, float(a or 0)])
+    top = sorted(by.items(), key=lambda kv: -kv[1])
+    return rep("purchases_expenses", "مصاريف فواتير الشراء",
+               [col("الفاتورة", "text"), col("التاريخ", "date"), col("البند", "text"), col("على حساب", "text"), col("البيان", "text"), col("القيمة")],
+               rows, sc, ["المجموع", f"{len(data)} بند", "", "", "", sum(float(r[4] or 0) for r in data)],
+               chart={"type": "hbar", "labels": [k for k, _ in top[:10]], "series": [{"name": "القيمة", "values": [v for _, v in top[:10]]}]},
+               notes=(["حسب البند: " + " · ".join(f"{k} {fmt_n(v)}" for k, v in top)] if top else ["لا توجد مصاريف مسجلة على فواتير الشراء."]))
+
+
 def purchases_items(sc, limit=150):
-    q = (sc.base([Fact.item, func.sum(Fact.qty), func.sum(Fact.amount)], "purchases").where(Fact.item != "")
+    q = (sc.base([Fact.item, func.sum(Fact.qty), func.sum(Fact.amount)], "purchases").where(Fact.item != "", ~_is_exp())
          .group_by(Fact.item).order_by(func.sum(Fact.amount).desc()).limit(limit))
     rows = [[i, it, float(q_ or 0), float(a or 0), pct(float(a or 0), float(q_ or 0))] for i, (it, q_, a) in enumerate(sc.rows(q), 1)]
     return rep("purchases_items", "المشتريات حسب الصنف",
                [col("#", "int"), col("الصنف", "text"), col("الكمية", "int"), col("القيمة"), col("متوسط التكلفة")], rows, sc,
                notes=[] if rows else ["يحتاج سطور فواتير الشراء بالصنف في ربط المشتريات."])
+
+
+# ================================================================== ADJUSTMENTS
+
+
+def adjustments(sc, limit=3000):
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.channel, Fact.item, Fact.currency, Fact.fx, Fact.rate, Fact.amount,
+                  func.coalesce(Fact.amount2, 0)], "adjustments").order_by(Fact.date, Fact.doc))
+    data = sc.rows(q)
+    rows = [[doc, d, party or "", ch or "", desc or "", cur_name(cur), float(fx) if fx is not None else None,
+             float(rate) if rate else 1.0, float(dr or 0), float(cr or 0)]
+            for doc, d, party, ch, desc, cur, fx, rate, dr, cr in data[:limit]]
+    return rep("adjustments", "إيصالات التعديل",
+               [col("رقم الإيصال", "text"), col("التاريخ", "date"), col("الطرف", "text"), col("النوع", "text"), col("البيان", "text"),
+                col("العملة", "text"), col("القيمة بالعملة"), col("سعر الصرف", "rate"), col("مدين (عليه لنا)"), col("دائن (له علينا)")],
+               rows, sc, ["المجموع", f"{len(data)} إيصال", "", "", "", "", None, None,
+                          sum(float(r[8] or 0) for r in data), sum(float(r[9] or 0) for r in data)],
+               notes=["إيصالات التعديل تغيّر أرصدة الأطراف بدون حركة نقدية (تسويات، فروقات صرف، أرصدة افتتاحية، شحن وعمولات على الحساب)."]
+               + ([] if len(data) <= limit else [f"يظهر أول {limit} إيصال. ضيّق الفترة لعرض الباقي."]))
+
+
+def adjustments_parties(sc):
+    q = (sc.base([Fact.party, Fact.channel, func.count(Fact.id), func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0)), func.max(Fact.date)],
+                 "adjustments").group_by(Fact.party, Fact.channel).order_by(func.sum(func.coalesce(Fact.amount2, 0) + Fact.amount).desc()))
+    rows = [[i, p or "", ch or "", int(n or 0), float(dr or 0), float(cr or 0), float(dr or 0) - float(cr or 0), last]
+            for i, (p, ch, n, dr, cr, last) in enumerate(sc.rows(q), 1)]
+    return rep("adjustments_parties", "إيصالات التعديل حسب الطرف",
+               [col("#", "int"), col("الطرف", "text"), col("النوع", "text"), col("عدد الإيصالات", "int"), col("مدين"), col("دائن"),
+                col("الصافي (+ عليه / − له)"), col("آخر إيصال", "date")], rows, sc,
+               ["", "المجموع", "", sum(r[3] for r in rows), sum(r[4] for r in rows), sum(r[5] for r in rows), sum(r[6] for r in rows), None])
 
 
 # ================================================================== CASH
@@ -1029,7 +1105,8 @@ MODULES = OrderedDict([
         ("purchases_suppliers", "حسب المورد", lambda sc: purchases_suppliers(sc)),
         ("purchases_items", "حسب الصنف", lambda sc: purchases_items(sc)),
         ("purchases_currency", "حسب العملة", lambda sc: purchases_currency(sc)),
-        ("purchases_invoices", "فواتير الشراء بالعملتين", lambda sc: purchases_invoices(sc)),
+        ("purchases_invoices", "فواتير الشراء بالعملتين مع مصاريفها", lambda sc: purchases_invoices(sc)),
+        ("purchases_expenses", "مصاريف فواتير الشراء", lambda sc: purchases_expenses(sc)),
     ]}),
     ("cash", {"title": "الخزائن والمصارف", "group": "op", "reports": [
         ("vouchers_in", "إذونات القبض", lambda sc: vouchers(sc, "in")),
@@ -1043,6 +1120,10 @@ MODULES = OrderedDict([
         ("aging", "ملخص الأعمار", lambda sc: aging_summary(sc)),
         ("receivables", "الأرصدة والأعمار", lambda sc: receivables(sc)),
         ("collections", "التحصيلات", lambda sc: collections(sc)),
+    ]}),
+    ("adjustments", {"title": "إيصالات التعديل", "group": "op", "reports": [
+        ("adjustments", "إيصالات التعديل", lambda sc: adjustments(sc)),
+        ("adjustments_parties", "حسب الطرف", lambda sc: adjustments_parties(sc)),
     ]}),
     ("payables", {"title": "الموردون والديون", "group": "op", "reports": [
         ("payables", "أرصدة الموردين والديون", lambda sc: payables(sc)),
@@ -1062,10 +1143,10 @@ MODULES = OrderedDict([
 ])
 
 REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in m["reports"]}
-FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "expenses"]
+FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "adjustments", "expenses"]
 
 
-FULL_SKIP = {"purchases_invoices", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 
