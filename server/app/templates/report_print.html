@@ -39,7 +39,11 @@ body{font-family:KufiL,KufiA,"Cairo",sans-serif;color:#1B2430;margin:0;font-size
 .rep h4{font-size:11pt;margin:0 0 1mm}
 .rep .rsub{font-size:8pt;color:#6B7A86;margin-bottom:2.5mm}
 .chart{border:1px solid #E2E6EA;border-radius:6px;padding:3mm;margin-bottom:3mm;page-break-inside:avoid}
-table{width:100%;border-collapse:collapse;font-size:8pt}
+table{width:100%;border-collapse:collapse;font-size:8pt;table-layout:fixed}
+th,td{overflow-wrap:anywhere;word-break:break-word;hyphens:auto}
+table.d1{font-size:7.3pt}table.d1 th,table.d1 td{padding:1.2mm 1.1mm}
+table.d2{font-size:6.6pt}table.d2 th,table.d2 td{padding:1mm 0.8mm}
+table.d3{font-size:5.9pt}table.d3 th,table.d3 td{padding:0.9mm 0.6mm}
 thead{display:table-header-group}
 th{background:#13202B;color:#fff;font-weight:700;padding:1.8mm 1.5mm;text-align:right}
 th.n{text-align:left}
@@ -87,7 +91,7 @@ tr.pct td{color:#5B6B78}
 </section>
 {% endif %}
 {% for mt, reps in sections %}
-{% set wide = reps|selectattr("columns")|map(attribute="columns")|map("length")|max > 9 %}<section class="mod {% if loop.first and not cover %}first{% endif %} {% if wide %}wide{% endif %}">
+{% set wide = reps|selectattr("columns")|map(attribute="columns")|map("length")|max > 7 %}<section class="mod {% if loop.first and not cover %}first{% endif %} {% if wide %}wide{% endif %}">
   <div class="rhead"><div><div class="m">{{ loop.index }}. {{ mt }}</div><h2>{{ reps[0].title if reps|length == 1 else mt }}</h2></div>
   <div class="sub">{{ sc.name }}<br>المبالغ بالدينار الليبي</div></div>
   {% for r in reps %}
@@ -96,7 +100,8 @@ tr.pct td{color:#5B6B78}
     <div class="rsub">{{ r.subtitle }}</div>
     {% if charts and r.chart and r.rows %}<div class="chart">{{ svg(r.chart, 700, 200)|safe }}</div>{% endif %}
     {% if r.rows %}
-    <table>
+    <table class="{{ density(r.columns) }}">
+      <colgroup>{% for w in col_widths(r.columns) %}<col style="width:{{ w }}%">{% endfor %}</colgroup>
       <thead><tr>{% for c in r.columns %}<th class="{{ 'n' if c.kind not in ('text',) else '' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
       <tbody>
       {% for row in r.rows[:max_rows] %}{% set st = r.styles[loop.index0] if r.styles|length > loop.index0 else '' %}

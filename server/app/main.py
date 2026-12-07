@@ -31,7 +31,9 @@ from .metrics import project_dashboard, overview, today
 from .notify import build_summary, send_telegram
 from . import reports as R
 from . import map_templates as MT
-from .report_export import fmt as rfmt, svg_chart, to_pdf, to_xlsx
+from . import ingest as ING
+from . import cache as CACHE
+from .report_export import col_widths, density, fmt as rfmt, svg_chart, to_pdf, to_xlsx
 
 app = FastAPI(title=C.APP_NAME, docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=C.SECRET_KEY, max_age=60 * 60 * 24 * 30,
@@ -141,7 +143,7 @@ def rkey(key):
 
 
 templates.env.globals.update(fmt_money=lambda v: rfmt(v, "money"))
-templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES,
+templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES, col_widths=col_widths, density=density,
                              FULL_ORDER=R.FULL_ORDER)
 
 
@@ -470,6 +472,7 @@ def mappings_apply_template(pid: int, key: str = Form(...), db=Depends(get_db), 
     db.commit()
     db.add(AgentTask(project_id=pid, kind="sync_now", payload="{}"))
     db.commit()
+    ING.bump()
     return RedirectResponse(f"/projects/{pid}/mappings?applied={len(maps)}", status_code=303)
 
 
@@ -718,6 +721,17 @@ async def reports_setup_save(request: Request, db=Depends(get_db), u=Depends(use
 @app.get("/reports/view", response_class=HTMLResponse)
 def report_view(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
                 gran: str = "month", db=Depends(get_db), u=Depends(user)):
+    ck = CACHE.key_for(request, "view")
+    hit = CACHE.get(ck)
+    if hit:
+        return HTMLResponse(hit[0])
+    resp = _report_view(request, g, module, report, start, end, gran, db)
+    if isinstance(resp, HTMLResponse) and resp.status_code == 200:
+        CACHE.put(ck, resp.body, "text/html")
+    return resp
+
+
+def _report_view(request, g, module, report, start, end, gran, db):
     sc = _scope(db, g, start, end, gran)
     if not sc:
         return RedirectResponse("/reports", status_code=303)
@@ -774,8 +788,8 @@ def report_print(request: Request, g: str = "", module: str = "", report: str = 
         cover = 1
     if full and mods and "charts" not in request.query_params:
         charts = 0
-    return HTMLResponse(_print_html(request, sc, sections, _doc_title(module, report, full), bool(cover), bool(charts), False,
-                                    40 if full else 400))
+    html = _print_html(request, sc, sections, _doc_title(module, report, full), bool(cover), bool(charts), False, 40 if full else 400)
+    return HTMLResponse(html)
 
 
 @app.get("/reports/export.pdf")
@@ -784,21 +798,57 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     sc = _scope(db, g, start, end, gran)
     if not sc:
         raise HTTPException(404)
+    ck = CACHE.key_for(request, "pdf")
+    hit = CACHE.get(ck)
+    if hit:
+        return Response(hit[0], media_type=hit[1], headers=hit[2])
     mods = request.query_params.getlist("m")
     full = not module and not report
     if full and not mods:
         cover = 1
     if full and mods and "charts" not in request.query_params:
         charts = 0
-    sc.max_cols = 14
-    sections = _sections_from_request(sc, module, report, mods)
     title = _doc_title(module, report, full)
-    mr = 40 if full else 400
-    html = _print_html(request, sc, sections, title, bool(cover), bool(charts), True, mr)
-    pdf = to_pdf(html)
-    if pdf is None:   # no PDF engine on this server: open the printable page instead
-        return HTMLResponse(_print_html(request, sc, sections, title, bool(cover), bool(charts), False, mr))
-    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": _fname(sc, title, "pdf")})
+    job = CACHE.JOBS.get(ck)
+    if job and job["state"] == "error":
+        CACHE.JOBS.pop(ck, None)
+        return HTMLResponse(_wait_page(title, error=job["err"], url=str(request.url)))
+    gid = sc.group["id"]
+
+    def build():
+        db2 = SessionLocal()
+        try:
+            sc2 = _scope(db2, gid, start, end, gran)
+            sc2.max_cols = 14
+            sections = _sections_from_request(sc2, module, report, mods)
+            mr = 40 if full else 400
+            html = _print_html(request, sc2, sections, title, bool(cover), bool(charts), True, mr)
+            pdf = to_pdf(html)
+            if pdf is None:
+                raise RuntimeError("محرك PDF غير متوفر على السيرفر")
+            return pdf, "application/pdf", {"Content-Disposition": _fname(sc2, title, "pdf")}
+        finally:
+            db2.close()
+
+    CACHE.run_job(ck, build)
+    return HTMLResponse(_wait_page(title, url=str(request.url)))
+
+
+def _wait_page(title, url="", error=""):
+    if error:
+        body = f'<div class="t">تعذّر تجهيز الملف</div><div class="s">{error}</div><a href="{url}">إعادة المحاولة</a>'
+        meta = ""
+    else:
+        body = (f'<div class="sp"></div><div class="t">جاري تجهيز ملف PDF</div><div class="s">{title}</div>'
+                '<div class="s">الملف ينزل تلقائياً أول ما يجهز. التقارير الكبيرة تاخد دقيقة أو اثنين.</div>')
+        meta = '<meta http-equiv="refresh" content="3">'
+    return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">{meta}<title>تجهيز PDF</title>
+<style>body{{font-family:system-ui,Tahoma,sans-serif;background:#F4F6F8;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#1B2430}}
+.b{{background:#fff;border-radius:14px;padding:36px 44px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.06);max-width:440px}}
+.t{{font-size:19px;font-weight:700;margin:14px 0 6px}}.s{{color:#5B6B78;font-size:14px;margin-top:6px}}
+.sp{{width:42px;height:42px;border:4px solid #D6EDE8;border-top-color:#0F766E;border-radius:50%;margin:auto;animation:r 1s linear infinite}}
+@keyframes r{{to{{transform:rotate(360deg)}}}}a{{display:inline-block;margin-top:14px;color:#0F766E}}</style></head>
+<body><div class="b">{body}</div></body></html>"""
 
 
 @app.get("/reports/item", response_class=HTMLResponse)
@@ -837,12 +887,17 @@ def report_xlsx(request: Request, g: str = "", module: str = "", report: str = "
     sc = _scope(db, g, start, end, gran)
     if not sc:
         raise HTTPException(404)
+    ck = CACHE.key_for(request, "xlsx")
+    hit = CACHE.get(ck)
+    if hit:
+        return Response(hit[0], media_type=hit[1], headers=hit[2])
     mods = request.query_params.getlist("m")
     sections = _sections_from_request(sc, module, report, mods)
     title = _doc_title(module, report, not module and not report)
     data = to_xlsx(sections, sc, title)
-    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": _fname(sc, title, "xlsx")})
+    mt, hdr = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {"Content-Disposition": _fname(sc, title, "xlsx")}
+    CACHE.put(ck, data, mt, hdr)
+    return Response(data, media_type=mt, headers=hdr)
 
 
 # ------------------------------------------------------------------ settings
@@ -945,7 +1000,11 @@ async def api_push(request: Request, x_agent_token: str = Header(""), db=Depends
         raise HTTPException(404, "mapping not found")
     rows = body.get("rows") or []
     replace = bool(body.get("replace"))
-    n = upsert(db, p.id, m.dataset, rows, replace=replace)
+    last = bool(body.get("last_chunk", True))
+    if replace or m.mode == "full" or (p.id, m.dataset, m.id) in ING._SESS:
+        n, _written, _removed = ING.sync_chunk(db, p.id, m.dataset, rows, m.id, first=replace, last=last)
+    else:
+        n = upsert(db, p.id, m.dataset, rows)
     wf = (m.watermark_field or "").lower()
     if m.mode == "incremental" and wf:
         vals = [str(r.get(wf) or r.get(m.watermark_field) or "") for r in rows]

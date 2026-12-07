@@ -1,0 +1,12 @@
+name: keep-marsad-awake
+# Free Render instances sleep after 15 minutes without visits; a light ping keeps the site ready.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -fsS -m 90 https://marsad-ziad.onrender.com/health || true
