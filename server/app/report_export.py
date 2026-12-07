@@ -35,6 +35,8 @@ def fmt(v, kind):
         return str(v)
     if kind == "int":
         return f"{n:,.0f}"
+    if kind == "rate":
+        return f"{n:,.4f}".rstrip("0").rstrip(".")
     s = f"{abs(n):,.0f}"
     return f"({s})" if n < 0 else s
 
@@ -124,7 +126,7 @@ HEAD_FILL = PatternFill("solid", fgColor="13202B")
 SUB_FILL = PatternFill("solid", fgColor="F2F6F9")
 TOT_FILL = PatternFill("solid", fgColor="E3F4EF")
 THIN = Side(style="thin", color="D5DBE0")
-NUMFMT = {"money": '#,##0;(#,##0);"-"', "int": '#,##0', "pct": '0.0%', "date": 'dd/mm/yyyy'}
+NUMFMT = {"money": '#,##0;(#,##0);"-"', "int": '#,##0', "pct": '0.0%', "date": 'dd/mm/yyyy', "rate": '0.0000'}
 
 
 def _sheet_name(t, used):

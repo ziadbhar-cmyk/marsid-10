@@ -5,7 +5,8 @@ columns. This keeps the dashboards identical whatever the source system is.
 Each dataset declares which of its fields go to which generic column.
 """
 
-# generic columns in Fact: doc, date, branch, channel, party, item, qty, amount, amount2
+# generic columns in Fact: doc, date, branch, channel, party, item, qty, amount, amount2, currency, fx, rate
+# amount / amount2 are always in the local currency; fx is the same movement in its original currency
 
 DATASETS = {
     "sales": {
@@ -35,6 +36,9 @@ DATASETS = {
             "item": ("item", "الصنف", False),
             "qty": ("qty", "الكمية", False),
             "amount": ("amount", "القيمة", True),
+            "currency": ("currency", "العملة الأصلية (فارغ = محلية)", False),
+            "amount_fx": ("fx", "القيمة بالعملة الأصلية", False),
+            "rate": ("rate", "سعر الصرف", False),
         },
         "key": ["doc_no", "item", "line"],
     },
@@ -48,6 +52,9 @@ DATASETS = {
             "category": ("party", "بند المصروف", True),
             "description": ("item", "البيان", False),
             "amount": ("amount", "القيمة", True),
+            "currency": ("currency", "العملة الأصلية (فارغ = محلية)", False),
+            "amount_fx": ("fx", "القيمة بالعملة الأصلية", False),
+            "rate": ("rate", "سعر الصرف", False),
         },
         "key": ["doc_no", "category", "description", "line"],
     },
@@ -63,6 +70,9 @@ DATASETS = {
             "party": ("party", "الطرف (زبون / مورد / موظف)", False),
             "amount_in": ("amount", "مقبوضات", False),
             "amount_out": ("amount2", "مدفوعات", False),
+            "currency": ("currency", "العملة الأصلية (فارغ = محلية)", False),
+            "amount_fx": ("fx", "القيمة بالعملة الأصلية", False),
+            "rate": ("rate", "سعر الصرف", False),
         },
         "key": ["doc_no", "account", "line"],
     },
@@ -111,8 +121,10 @@ DATASETS = {
             "party_type": ("channel", "النوع: عميل / مورد / موظف", True),
             "party": ("party", "الاسم", True),
             "balance": ("amount", "الرصيد", True),
+            "currency": ("currency", "العملة الأصلية (فارغ = محلية)", False),
+            "balance_fx": ("fx", "الرصيد بالعملة الأصلية", False),
         },
-        "key": ["party_type", "party"],
+        "key": ["party_type", "party", "currency"],
     },
 }
 

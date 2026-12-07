@@ -1,7 +1,8 @@
 SELECT t.T_ID AS line, t.T_DATE AS date, N'ق-' + ISNULL(t.TRAN_BARNCH, '') + CAST(t.TRAN_NO AS varchar(20)) AS doc_no,
        ISNULL(b.BANK_NAME, '') AS account, ISNULL(t.T_DISC, '') AS description,
        CASE WHEN t.S_ID > 0 THEN N'مبيعات نقدية' ELSE N'تحصيل من زبائن' END AS category,
-       COALESCE(NULLIF(c.CUST_NAME, ''), t.CUST_NAME, '') AS party, t.T_VALUE AS amount_in, 0 AS amount_out
+       COALESCE(NULLIF(c.CUST_NAME, ''), t.CUST_NAME, '') AS party, t.T_VALUE AS amount_in, 0 AS amount_out,
+       N'' AS currency, 1 AS rate, t.T_VALUE AS amount_fx
 FROM TAKE t
 LEFT JOIN BANKS b ON b.BANK_ID = t.BANK_ID
 LEFT JOIN CUSTOMERS c ON c.CUST_ID = t.CUST_ID
@@ -11,26 +12,28 @@ SELECT g.G_ID, g.G_DATE, N'ص-' + ISNULL(g.TRAN_BARNCH, '') + CAST(g.TRAN_NO AS 
        CASE WHEN g.EXPENCES_ID > 0 THEN e.EXPENSE_DISC WHEN g.G_DISC LIKE N'%مسحوبات%' THEN N'مسحوبات شخصية' WHEN c.CUST_EMP = 1 THEN N'سلف موظفين'
             WHEN c.CUST_VENDOR = 1 AND c.CUST_CUSTOM = 0 THEN N'دفع لموردين'
             WHEN c.CUST_ID = 2 THEN N'دفع لموردين' ELSE N'مدفوعات أخرى' END,
-       ISNULL(c.CUST_NAME, ''), 0, g.G_VALUE
+       ISNULL(c.CUST_NAME, ''), 0, g.G_VALUE,
+       CASE WHEN ISNULL(g.CURRENCY_ID, 0) IN (0, 3) THEN N'' WHEN cu.CURRENCY_DISC LIKE N'%ايوان%' THEN N'يوان' ELSE cu.CURRENCY_DISC END, CASE WHEN ISNULL(g.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(g.RATE, 0), 1) END, g.G_VALUE / CASE WHEN ISNULL(g.CURRENCY_ID, 0) IN (0, 3) THEN 1 ELSE ISNULL(NULLIF(g.RATE, 0), 1) END
 FROM GIVE g
+LEFT JOIN CURRENCY cu ON cu.CURRENCY_ID = g.CURRENCY_ID
 LEFT JOIN BANKS b ON b.BANK_ID = g.BANK_ID
 LEFT JOIN CUSTOMERS c ON c.CUST_ID = g.CUST_ID
 LEFT JOIN EXPENCES e ON e.EXPENCES_ID = g.EXPENCES_ID
 WHERE g.G_STATUES IN (1, 2) AND g.G_VALUE <> 0
 UNION ALL
 SELECT x.B_S_ID, x.B_S_DATE, N'ت-' + ISNULL(x.TRAN_BARNCH, '') + CAST(x.TRAN_NO AS varchar(20)), ISNULL(b.BANK_NAME, ''), ISNULL(x.B_DISC, ''),
-       N'تحويلات داخلية', ISNULL(b2.BANK_NAME, ''), 0, x.B_S_VALUE
+       N'تحويلات داخلية', ISNULL(b2.BANK_NAME, ''), 0, x.B_S_VALUE, N'', 1, x.B_S_VALUE
 FROM BANK_TRANSFER x
 LEFT JOIN BANKS b ON b.BANK_ID = x.BANK_F_ID
 LEFT JOIN BANKS b2 ON b2.BANK_ID = x.BANK_TO_ID
 UNION ALL
 SELECT 100000000 + x.B_S_ID, x.B_S_DATE, N'ت-' + ISNULL(x.TRAN_BARNCH, '') + CAST(x.TRAN_NO AS varchar(20)), ISNULL(b2.BANK_NAME, ''), ISNULL(x.B_DISC, ''),
-       N'تحويلات داخلية', ISNULL(b.BANK_NAME, ''), x.B_S_VALUE, 0
+       N'تحويلات داخلية', ISNULL(b.BANK_NAME, ''), x.B_S_VALUE, 0, N'', 1, x.B_S_VALUE
 FROM BANK_TRANSFER x
 LEFT JOIN BANKS b ON b.BANK_ID = x.BANK_F_ID
 LEFT JOIN BANKS b2 ON b2.BANK_ID = x.BANK_TO_ID
 UNION ALL
 SELECT 200000000 + x.B_S_ID, x.B_S_DATE, N'ر-' + ISNULL(x.TRAN_BARNCH, '') + CAST(x.TRAN_NO AS varchar(20)), ISNULL(b.BANK_NAME, ''), ISNULL(x.B_S_DISC, ''),
-       N'رصيد افتتاحي وتسويات', '', x.B_S_DEBIT, x.B_S_CREDIT
+       N'رصيد افتتاحي وتسويات', '', x.B_S_DEBIT, x.B_S_CREDIT, N'', 1, x.B_S_DEBIT + x.B_S_CREDIT
 FROM BANK_BALANCE_EDIT x
 LEFT JOIN BANKS b ON b.BANK_ID = x.BANK_ID
