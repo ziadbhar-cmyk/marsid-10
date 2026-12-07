@@ -616,6 +616,76 @@ def purchases_items(sc, limit=150):
                notes=[] if rows else ["يحتاج سطور فواتير الشراء بالصنف في ربط المشتريات."])
 
 
+# ================================================================== BETWEEN UNITS (warehouse <-> shop)
+
+
+def _internal_rows(sc, ds, cols, start=None, end=None):
+    if not sc.internal:
+        return []
+    q = select(*cols).where(Fact.project_id.in_(sc.pids), Fact.dataset == ds, Fact.party.in_(sc.internal))
+    if start:
+        q = q.where(Fact.date >= start)
+    if end:
+        q = q.where(Fact.date <= end)
+    return sc.rows(q)
+
+
+def internal_account(sc):
+    """Current account between sister units: goods issued at cost, money received to pay suppliers, adjustments."""
+    if not sc.internal:
+        return rep("internal_account", "الحساب الجاري بين الوحدات", [col("البند", "text")], [], sc,
+                   notes=["حدّد أسماء الحسابات الداخلية (زي حساب المحل في منظومة المخزن) في إعداد مجموعة التقارير."])
+    acc = defaultdict(lambda: [0.0] * 6)   # (unit, party) -> issued, received goods, cash in, cash out, adjustments net, balance now
+    for pid, party, a in _internal_rows(sc, "sales", [Fact.project_id, Fact.party, Fact.amount], sc.start, sc.end):
+        acc[(pid, party)][0] += float(a or 0)
+    for pid, party, a in _internal_rows(sc, "purchases", [Fact.project_id, Fact.party, Fact.amount], sc.start, sc.end):
+        acc[(pid, party)][1] += float(a or 0)
+    for pid, party, i, o in _internal_rows(sc, "cash", [Fact.project_id, Fact.party, Fact.amount, func.coalesce(Fact.amount2, 0)], sc.start, sc.end):
+        acc[(pid, party)][2] += float(i or 0)
+        acc[(pid, party)][3] += float(o or 0)
+    for pid, party, d, c in _internal_rows(sc, "adjustments", [Fact.project_id, Fact.party, Fact.amount, func.coalesce(Fact.amount2, 0)], sc.start, sc.end):
+        acc[(pid, party)][4] += float(d or 0) - float(c or 0)
+    for pid, party, ch, a in _internal_rows(sc, "balances", [Fact.project_id, Fact.party, Fact.channel, Fact.amount]):
+        sign = -1 if kind_words(ch) == "s" else 1
+        acc[(pid, party)][5] += sign * float(a or 0)
+    rows = []
+    for (pid, party), v in sorted(acc.items(), key=lambda kv: (sc.unit.get(kv[0][0], ""), kv[0][1])):
+        rows.append([sc.unit.get(pid, ""), party] + v)
+    tot = [sum(r[j] for r in rows) for j in range(2, 8)]
+    notes = ["بضاعة مصروفة = فواتير البيع للحساب الداخلي (تُعامل كإذن صرف بالتكلفة وليست مبيعات). "
+             "بضاعة مستلمة = فواتير الشراء من الحساب الداخلي.",
+             "الرصيد الحالي من المنظومة: موجب = الحساب الداخلي مدين للوحدة (عليه لها)، سالب = دائن.",
+             "هذي الحركات مستبعدة من المبيعات والمشتريات وأرصدة الزبائن والموردين في تقارير المجموعة."]
+    return rep("internal_account", "الحساب الجاري بين الوحدات",
+               [col("الوحدة", "text"), col("الحساب الداخلي", "text"), col("بضاعة مصروفة بالتكلفة"), col("بضاعة مستلمة"),
+                col("مبالغ مستلمة منه"), col("مبالغ مدفوعة له"), col("تسويات (صافي)"), col("الرصيد الحالي في المنظومة")],
+               rows, sc, ["المجموع", ""] + tot, notes=notes, subtitle=sc.period_text + " · الرصيد كما في آخر مزامنة")
+
+
+def internal_monthly(sc, gran=None):
+    gran = gran or sc.gran
+    agg = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
+    for d, a in _internal_rows(sc, "sales", [Fact.date, Fact.amount], sc.start, sc.end):
+        if d:
+            agg[period_key(d, gran)][0] += float(a or 0)
+    for d, a in _internal_rows(sc, "purchases", [Fact.date, Fact.amount], sc.start, sc.end):
+        if d:
+            agg[period_key(d, gran)][1] += float(a or 0)
+    for d, i, o in _internal_rows(sc, "cash", [Fact.date, Fact.amount, func.coalesce(Fact.amount2, 0)], sc.start, sc.end):
+        if d:
+            agg[period_key(d, gran)][2] += float(i or 0)
+            agg[period_key(d, gran)][3] += float(o or 0)
+    rows, labels, s1, s2 = [], [], [], []
+    for k in period_keys(sc.start, sc.end, gran):
+        a, b, c, e = agg.get(k, [0, 0, 0, 0])
+        rows.append([period_label(k, gran), a, b, c, e])
+        labels.append(period_label(k, gran)); s1.append(a); s2.append(c)
+    return rep(f"internal_{gran}", "حركة الحساب الجاري حسب الفترة",
+               [col("الفترة", "text"), col("بضاعة مصروفة بالتكلفة"), col("بضاعة مستلمة"), col("مبالغ مستلمة"), col("مبالغ مدفوعة")],
+               rows, sc, ["المجموع"] + [sum(r[j] for r in rows) for j in range(1, 5)],
+               chart={"type": "bar", "labels": labels, "series": [{"name": "بضاعة مصروفة", "values": s1}, {"name": "مبالغ مستلمة", "values": s2}]})
+
+
 # ================================================================== ADJUSTMENTS
 
 
@@ -1123,6 +1193,10 @@ MODULES = OrderedDict([
         ("receivables", "الأرصدة والأعمار", lambda sc: receivables(sc)),
         ("collections", "التحصيلات", lambda sc: collections(sc)),
     ]}),
+    ("internal", {"title": "الحساب الجاري بين الوحدات", "group": "op", "reports": [
+        ("internal_account", "الحساب الجاري (مخزن ↔ محل)", lambda sc: internal_account(sc)),
+        ("internal_period", "الحركة حسب الفترة", lambda sc: internal_monthly(sc)),
+    ]}),
     ("adjustments", {"title": "إيصالات التعديل", "group": "op", "reports": [
         ("adjustments", "إيصالات التعديل", lambda sc: adjustments(sc)),
         ("adjustments_parties", "حسب الطرف", lambda sc: adjustments_parties(sc)),
@@ -1145,7 +1219,7 @@ MODULES = OrderedDict([
 ])
 
 REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in m["reports"]}
-FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "adjustments", "expenses"]
+FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "internal", "adjustments", "expenses"]
 
 
 FULL_SKIP = {"purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",

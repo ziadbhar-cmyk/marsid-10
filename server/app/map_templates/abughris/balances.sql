@@ -43,8 +43,8 @@ FROM (
     FROM BUY_INVOICE_EXPENCES e JOIN BUY_INVOICE b ON b.B_ID = e.B_ID
     WHERE b.B_STATUES IN (1, 2) AND ISNULL(e.CUST_ID, 0) > 1
     UNION ALL
-    -- purchases: price in the invoice currency, local = foreign * rate
-    SELECT b.CUST_ID, k.cur, -x.fx * k.rate, -x.fx
+    -- purchases: Abu Ghris stores the price in local currency; foreign equivalent = local / rate
+    SELECT b.CUST_ID, k.cur, -x.fx, -x.fx / k.rate
     FROM BUY_ITEMS bi JOIN BUY_INVOICE b ON b.B_ID = bi.B_ID
     LEFT JOIN CURRENCY cu ON cu.CURRENCY_ID = bi.CURRENCY_ID
     CROSS APPLY (SELECT CASE WHEN ISNULL(bi.CURRENCY_ID, 0) IN (0, 3) THEN N'' WHEN cu.CURRENCY_DISC LIKE N'%ايوان%' THEN N'يوان' ELSE cu.CURRENCY_DISC END AS cur,

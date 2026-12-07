@@ -4,7 +4,7 @@ SELECT x.line, x.date, x.doc_no, x.kind, ISNULL(st.STORE_NAME, '') AS warehouse,
 FROM (
   SELECT 100000000 + bi.B_ITEM_ID AS line, b.B_DATE AS date, 'B' + CAST(b.B_ID AS varchar(20)) AS doc_no, N'شراء' AS kind, bi.ITEM_ID, bi.STORE_ID,
          bi.QTY * ISNULL(NULLIF(bi.UNIT_QTY, 0), 1) AS qty,
-         (bi.QTY * bi.PRICE - ISNULL(b.B_DISCOUNT, 0) * bi.QTY * bi.PRICE / NULLIF((SELECT SUM(z.QTY * z.PRICE) FROM BUY_ITEMS z WHERE z.B_ID = b.B_ID), 0)) * ISNULL(NULLIF(bi.RATE, 0), 1) AS cost
+         (bi.QTY * bi.PRICE - ISNULL(b.B_DISCOUNT, 0) * bi.QTY * bi.PRICE / NULLIF((SELECT SUM(z.QTY * z.PRICE) FROM BUY_ITEMS z WHERE z.B_ID = b.B_ID), 0)) AS cost
   FROM BUY_ITEMS bi JOIN BUY_INVOICE b ON b.B_ID = bi.B_ID WHERE b.B_STATUES IN (1, 2)
   UNION ALL
   SELECT 200000000 + ri.B_R_ITEM_ID, r.B_R_DATE, 'BR' + CAST(r.B_R_ID AS varchar(20)), N'مرتجع شراء', ri.ITEM_ID, ri.STORE_ID,

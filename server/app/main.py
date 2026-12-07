@@ -135,7 +135,7 @@ templates.env.globals.update(agent_online=agent_online)
 def rkey(key):
     if key in R.REPORTS:
         return key
-    for pre, k in (("purchases_", "purchases_period"), ("cash_", "cash_period"), ("income_", "income"),
+    for pre, k in (("purchases_", "purchases_period"), ("internal_", "internal_period"), ("cash_", "cash_period"), ("income_", "income"),
                    ("cashflow_", "cashflow"), ("expenses_", "expenses")):
         if key.startswith(pre):
             return k
@@ -606,38 +606,75 @@ def sync_now(pid: int, full: int = Form(0), db=Depends(get_db), u=Depends(user))
     return RedirectResponse(f"/projects/{pid}?synced=1", status_code=303)
 
 
-def _data_query(db, pid, dataset, start, end, q):
+def _data_query(db, pid, dataset, start, end, q, item="", party=""):
     qry = db.query(Fact).filter(Fact.project_id == pid, Fact.dataset == dataset)
     if start:
         qry = qry.filter(Fact.date >= start)
     if end:
         qry = qry.filter(Fact.date <= end)
+    if item:
+        qry = qry.filter(Fact.item.ilike(f"%{item}%"))
+    if party:
+        qry = qry.filter(Fact.party.ilike(f"%{party}%"))
     if q:
         like = f"%{q}%"
-        qry = qry.filter((Fact.party.like(like)) | (Fact.item.like(like)) | (Fact.doc.like(like)) | (Fact.branch.like(like)))
+        qry = qry.filter((Fact.party.ilike(like)) | (Fact.item.ilike(like)) | (Fact.doc.ilike(like)) | (Fact.branch.ilike(like))
+                         | (Fact.channel.ilike(like)))
     return qry.order_by(Fact.date.desc().nullslast(), Fact.id.desc())
+
+
+NUM_COLS = ("qty", "amount", "amount2", "fx", "rate")
+
+
+def _data_totals(qry, spec):
+    """Totals of the whole filtered selection (not only the rows shown)."""
+    cols = [c for _f, (c, _l, _r) in spec.items() if c in ("qty", "amount", "amount2")]
+    sub = qry.order_by(None).with_entities(func.count(Fact.id), func.count(func.distinct(Fact.doc)),
+                                           func.min(Fact.date), func.max(Fact.date),
+                                           *[func.sum(getattr(Fact, c)) for c in cols]).one()
+    out = {"count": sub[0] or 0, "docs": sub[1] or 0, "first": sub[2], "last": sub[3]}
+    for c, v in zip(cols, sub[4:]):
+        out[c] = float(v or 0)
+    return out
 
 
 @app.get("/projects/{pid}/data", response_class=HTMLResponse)
 def data_page(pid: int, request: Request, dataset: str = "sales", start: str = "", end: str = "", q: str = "",
-              db=Depends(get_db), u=Depends(user)):
+              item: str = "", party: str = "", db=Depends(get_db), u=Depends(user)):
     p = project_or_404(db, pid)
-    qry = _data_query(db, pid, dataset, _d(start), _d(end), q)
-    total = qry.count()
+    if dataset not in DATASETS:
+        dataset = "sales"
+    qry = _data_query(db, pid, dataset, _d(start), _d(end), q, item.strip(), party.strip())
+    tot = _data_totals(qry, DATASETS[dataset]["fields"])
     rows = qry.limit(300).all()
-    return render(request, "data.html", _db=db, p=p, dataset=dataset, rows=rows, total=total,
-                  start=start, end=end, q=q)
+    return render(request, "data.html", _db=db, p=p, dataset=dataset, rows=rows, total=tot["count"], tot=tot,
+                  start=start, end=end, q=q, item=item, party=party, NUM_COLS=NUM_COLS)
+
+
+@app.get("/projects/{pid}/suggest")
+def data_suggest(pid: int, field: str = "item", dataset: str = "", q: str = "", db=Depends(get_db), u=Depends(user)):
+    """Suggestions while typing an item or a customer: most used names that contain the typed text."""
+    project_or_404(db, pid)
+    col = {"item": Fact.item, "party": Fact.party}.get(field)
+    q = q.strip()
+    if col is None or len(q) < 1:
+        return JSONResponse([])
+    qry = select(col, func.count(Fact.id)).where(Fact.project_id == pid, col.ilike(f"%{q}%"), col != "")
+    if dataset in DATASETS:
+        qry = qry.where(Fact.dataset == dataset)
+    qry = qry.group_by(col).order_by(func.count(Fact.id).desc()).limit(15)
+    return JSONResponse([r[0] for r in db.execute(qry)])
 
 
 @app.get("/projects/{pid}/data.csv")
 def data_csv(pid: int, dataset: str = "sales", start: str = "", end: str = "", q: str = "",
-             db=Depends(get_db), u=Depends(user)):
+             item: str = "", party: str = "", db=Depends(get_db), u=Depends(user)):
     project_or_404(db, pid)
     spec = DATASETS[dataset]["fields"]
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow([lbl for _f, (_c, lbl, _r) in spec.items()])
-    for r in _data_query(db, pid, dataset, _d(start), _d(end), q).yield_per(2000):
+    for r in _data_query(db, pid, dataset, _d(start), _d(end), q, item.strip(), party.strip()).yield_per(2000):
         w.writerow([getattr(r, col) if getattr(r, col) is not None else "" for _f, (col, _l, _r) in spec.items()])
     return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{dataset}_{pid}.csv"'})
@@ -653,7 +690,10 @@ def _project_group(db, g):
         return None
     if not p:
         return None
-    return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": [], "manual": []}
+    # accounts between this unit and its sister units (e.g. warehouse <-> shop) come from the groups it belongs to
+    internal = sorted({n for grp in R.load_groups(db) if p.id in [int(x) for x in grp.get("projects", [])]
+                       for n in grp.get("internal", [])})
+    return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "manual": []}
 
 
 def _scope(db, g, start, end, gran):
