@@ -1,32 +1,51 @@
 Clear-Host
-[Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+$env:PYTHONIOENCODING = 'utf-8'
 $d = 'C:\MarsadAgent_Store'
-New-Item -ItemType Directory $d -Force | Out-Null
-Invoke-WebRequest -UseBasicParsing https://codeload.github.com/ziadbhar-cmyk/marsid-10/zip/refs/heads/main -OutFile $env:TEMP\marsad.zip
-Expand-Archive $env:TEMP\marsad.zip $env:TEMP\marsad -Force
-Copy-Item $env:TEMP\marsad\marsid-10-main\agent\* $d -Force
-"agent files: " + (Get-ChildItem $d).Count
-"--- services ---"
-Get-Service *sql*,*fire*,*maria*,*postgre* -ErrorAction SilentlyContinue | Where-Object Name -match 'MSSQL|Firebird|MySQL|postgres' | ForEach-Object { "{0}  {1}" -f $_.Name, $_.Status }
-"--- databases ---"
-$inst = @()
-try { $inst = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server' -ErrorAction Stop).InstalledInstances } catch {}
-foreach ($i in $inst) {
-  $srv = if ($i -eq 'MSSQLSERVER') { '.' } else { ".\$i" }
-  try {
-    $c = New-Object System.Data.SqlClient.SqlConnection "Server=$srv;Database=master;Integrated Security=True;Connect Timeout=5"
-    $c.Open(); $cm = $c.CreateCommand()
-    $cm.CommandText = "SELECT d.name, CAST(SUM(f.size)*8/1024 AS int) FROM sys.databases d JOIN sys.master_files f ON f.database_id=d.database_id WHERE d.database_id>4 GROUP BY d.name"
-    $r = $cm.ExecuteReader(); while ($r.Read()) { "SERVER={0}  DB={1}  ({2} MB)" -f $srv, $r[0], $r[1] }; $c.Close()
-  } catch { "SERVER=$srv  error: " + $_.Exception.Message }
-}
-"--- python ---"
 $py = 'C:\Program Files\Python312\python.exe'
-if (Test-Path $py) { & $py --version } else {
-  Invoke-WebRequest -UseBasicParsing https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe -OutFile $env:TEMP\py312.exe
-  Start-Process $env:TEMP\py312.exe -ArgumentList '/quiet InstallAllUsers=1 PrependPath=1 Include_test=0' -Wait
-  & $py --version
+$pyw = 'C:\Program Files\Python312\pythonw.exe'
+Set-Location $d
+$drv = (Get-OdbcDriver -Platform 64-bit | Where-Object Name -match '^ODBC Driver 1[78] for SQL Server$' | Select-Object -Last 1).Name
+if (-not $drv) { $drv = 'SQL Server' }
+"driver: $drv"
+$find = @"
+import pyodbc
+c = pyodbc.connect(r'DRIVER={$drv};SERVER=.\ABOGHRISSQL;Trusted_Connection=yes;TrustServerCertificate=yes', autocommit=True)
+best = None
+for (n,) in c.execute("SELECT name FROM sys.databases WHERE database_id>4").fetchall():
+    try:
+        r = c.execute(f"SELECT COUNT(*), MAX(S_DATE) FROM [{n}].dbo.SALE_INVOICE").fetchone()
+        print('DB', n, 'invoices', r[0], 'last', r[1])
+        if best is None or r[0] > best[1]: best = (n, r[0])
+    except Exception as e:
+        print('DB', n, '-')
+print('BEST', best[0] if best else '')
+"@
+$o = ($find | & $py - 2>&1 | Out-String)
+$o
+$db = ([regex]::Match($o, 'BEST (\S+)')).Groups[1].Value
+if (-not $db) { 'NO DATABASE FOUND'; return }
+$cfg = [ordered]@{
+  server_url = 'https://marsad-ziad.onrender.com'
+  token = 'YdmsBKrYW9vIfYcVHhgT1Y3CypUvZlRsZNMx8FX_M4g'
+  database = [ordered]@{ driver = 'sqlserver'; connection_string = "DRIVER={$drv};SERVER=.\ABOGHRISSQL;DATABASE=$db;Trusted_Connection=yes;TrustServerCertificate=yes" }
 }
-& $py -m pip install --quiet pyodbc 2>&1 | Select-Object -Last 1
-"ODBC: " + ((Get-OdbcDriver -Platform 64-bit | Where-Object Name -like '*SQL Server*').Name -join ', ')
-"STEP1 DONE"
+[IO.File]::WriteAllText("$d\config.json", ($cfg | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+"config written for $db"
+# allow SYSTEM to read the database (Windows login)
+$grant = "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name='NT AUTHORITY\SYSTEM') CREATE LOGIN [NT AUTHORITY\SYSTEM] FROM WINDOWS; USE [$db]; IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name='NT AUTHORITY\SYSTEM') CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM]; EXEC sp_addrolemember 'db_datareader','NT AUTHORITY\SYSTEM';"
+$gp = "import pyodbc`nc=pyodbc.connect(r'DRIVER={$drv};SERVER=.\ABOGHRISSQL;Trusted_Connection=yes;TrustServerCertificate=yes',autocommit=True)`ntry:`n c.execute(r`"$grant`")`n print('grant ok')`nexcept Exception as e: print('grant:',e)"
+$gp | & $py - 2>&1
+& $py agent.py --test 2>&1 | Out-String
+Unregister-ScheduledTask -TaskName 'MarsadAgent_Store' -Confirm:$false -ErrorAction SilentlyContinue
+$a = New-ScheduledTaskAction -Execute $pyw -Argument "`"$d\agent.py`" --run-for 290" -WorkingDirectory $d
+$t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$t2 = New-ScheduledTaskTrigger -AtStartup
+$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'MarsadAgent_Store' -Action $a -Trigger @($t, $t2) -Principal $p -Settings $s -Force | Out-Null
+Start-ScheduledTask -TaskName 'MarsadAgent_Store'
+"task: " + (Get-ScheduledTask -TaskName 'MarsadAgent_Store').State
+Start-Sleep 25
+"--- log ---"
+Get-Content "$d\agent.log" -Tail 15 -Encoding UTF8 -ErrorAction SilentlyContinue
+"STEP2 DONE"
