@@ -139,6 +139,7 @@ def rkey(key):
     return key
 
 
+templates.env.globals.update(fmt_money=lambda v: rfmt(v, "money"))
 templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES,
                              FULL_ORDER=R.FULL_ORDER)
 
@@ -742,6 +743,36 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     if pdf is None:   # no PDF engine on this server: open the printable page instead
         return HTMLResponse(_print_html(request, sc, sections, title, bool(cover), bool(charts), False, mr))
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": _fname(sc, title, "pdf")})
+
+
+@app.get("/reports/item", response_class=HTMLResponse)
+def report_item(request: Request, g: str = "", item: str = "", start: str = "", end: str = "", gran: str = "month",
+                db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, start, end, gran)
+    if not sc or not item:
+        raise HTTPException(404)
+    r = R.item_card(sc, item)
+    keep = {"g": sc.group["id"], "item": item}
+    from urllib.parse import urlencode
+    return render(request, "report_view.html", _db=db, sc=sc, sections=[("المخزون", [r])], heading=r["title"], keep=keep,
+                  qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
+
+
+@app.get("/reports/voucher", response_class=HTMLResponse)
+def report_voucher(request: Request, g: str = "", doc: str = "", pdf: int = 0, db=Depends(get_db), u=Depends(user)):
+    sc = _scope(db, g, "", "", "month")
+    v = R.voucher_detail(sc, doc) if sc else None
+    if not v:
+        raise HTTPException(404)
+    font_base = (C.BASE_DIR / "static" / "fonts").as_uri() + "/" if pdf else "/static/fonts/"
+    html = templates.get_template("voucher_print.html").render(request=request, sc=sc, v=v, font_base=font_base,
+                                                               pdf_mode=bool(pdf), words=R.amount_words)
+    if pdf:
+        data = to_pdf(html)
+        if data:
+            return Response(data, media_type="application/pdf",
+                            headers={"Content-Disposition": _fname(sc, "اذن_" + doc, "pdf")})
+    return HTMLResponse(html)
 
 
 @app.get("/reports/export.xlsx")

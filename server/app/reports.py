@@ -15,7 +15,7 @@ import json
 from collections import OrderedDict, defaultdict
 from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from .datasets import CUSTOMER_WORDS, SUPPLIER_WORDS
 from .db import Fact, Project, get_setting, set_setting
@@ -189,13 +189,54 @@ def kind_words(t):
     return "o"
 
 
+def _past(sc):
+    return sc.end < today()
+
+
+def _flows_after(sc):
+    """Per-party movements after the report date, used to roll current balances back to that date."""
+    if getattr(sc, "_fa", None) is not None:
+        return sc._fa
+    after, far = sc.end + timedelta(days=1), date(2999, 12, 31)
+    fa = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])   # sales, purchases, cash_in, cash_out
+    for ds, idx in (("sales", 0), ("purchases", 1)):
+        for party, a in sc.rows(sc.base([Fact.party, func.sum(Fact.amount)], ds, start=after, end=far).group_by(Fact.party)):
+            fa[party][idx] += float(a or 0)
+    q = sc.base([Fact.party, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
+                start=after, end=far).where(Fact.party != "").group_by(Fact.party)
+    for party, i, o in sc.rows(q):
+        fa[party][2] += float(i or 0)
+        fa[party][3] += float(o or 0)
+    sc._fa = fa
+    return fa
+
+
 def bal_list(sc, kind):
+    """Balances by party. Current snapshot, rolled back with later movements when the report date is in the past."""
     q = sc.base([Fact.party, Fact.channel, Fact.amount, Fact.project_id], "balances", dated=False)
     agg = defaultdict(float)
+    kinds = {}
     for party, ch, amt, pid in sc.rows(q):
-        if kind_words(ch) == kind:
+        k = kind_words(ch)
+        kinds.setdefault(party, k)
+        if k == kind:
             agg[party] += float(amt or 0)
+    if _past(sc):
+        for party, (sa, pu, ci, co) in _flows_after(sc).items():
+            k = kinds.get(party) or ("s" if pu and not sa else "c")
+            if k != kind:
+                continue
+            if kind == "c":
+                agg[party] -= sa - ci + co - pu
+            elif kind == "s":
+                agg[party] -= pu - co + ci - sa
+            elif kind == "e":
+                agg[party] -= co - ci
     return sorted(((k, v) for k, v in agg.items() if abs(v) > 0.005), key=lambda kv: -kv[1])
+
+
+def as_of_text(sc):
+    return f"كما في {sc.end.strftime('%d/%m/%Y')}" + ("" if _past(sc) else " (آخر مزامنة)")
 
 
 # ================================================================== SALES
@@ -287,12 +328,51 @@ def sales_returns(sc):
 # ================================================================== STOCK
 
 
+def stock_rows(sc, at=None):
+    """[(pid, warehouse, item, qty, value)] at date `at` (default report end).
+    Current snapshot minus the stock movements after that date, valued at current unit cost."""
+    at = at or sc.end
+    key = ("_stk", at)
+    cache = getattr(sc, "_cache", None)
+    if cache is None:
+        cache = sc._cache = {}
+    if key in cache:
+        return cache[key]
+    cur = {}
+    for pid, wh, it, q_, v in sc.rows(sc.base([Fact.project_id, Fact.branch, Fact.item, Fact.qty, Fact.amount], "stock", dated=False)):
+        k = (pid, wh or "", it)
+        a = cur.setdefault(k, [0.0, 0.0])
+        a[0] += float(q_ or 0); a[1] += float(v or 0)
+    if at < today():
+        q = sc.base([Fact.project_id, Fact.branch, Fact.item, func.sum(Fact.qty), func.sum(Fact.amount)], "stock_moves",
+                    start=at + timedelta(days=1), end=date(2999, 12, 31)).group_by(Fact.project_id, Fact.branch, Fact.item)
+        for pid, wh, it, mq, mv in sc.rows(q):
+            k = (pid, wh or "", it)
+            a = cur.setdefault(k, [0.0, 0.0])
+            unit = (a[1] / a[0]) if a[0] else ((float(mv or 0) / float(mq)) if mq else 0.0)
+            a[0] -= float(mq or 0)
+            a[1] = a[0] * unit
+    out = [(k[0], k[1], k[2], v[0], v[1]) for k, v in cur.items() if abs(v[0]) > 1e-9]
+    cache[key] = out
+    return out
+
+
+def has_moves(sc):
+    return bool(sc.rows(sc.base([func.count(Fact.id)], "stock_moves", dated=False))[0][0])
+
+
+def _stock_note(sc):
+    if _past(sc) and not has_moves(sc):
+        return ["الرصيد في تاريخ سابق يحتاج ربط حركة المخزون. المعروض هو الرصيد الحالي."]
+    return []
+
+
 def stock_units(sc):
-    q = sc.base([Fact.project_id, Fact.branch, func.count(Fact.id), func.sum(Fact.qty), func.sum(Fact.amount)],
-                "stock", dated=False).where(Fact.qty != 0).group_by(Fact.project_id, Fact.branch)
-    rows = []
-    for pid, wh, n, qty, val in sc.rows(q):
-        rows.append([sc.unit.get(pid, ""), wh or "—", int(n or 0), float(qty or 0), float(val or 0)])
+    agg = defaultdict(lambda: [0, 0.0, 0.0])
+    for pid, wh, it, q_, v in stock_rows(sc):
+        a = agg[(pid, wh)]
+        a[0] += 1; a[1] += q_; a[2] += v
+    rows = [[sc.unit.get(pid, ""), wh or "—", n, q_, v] for (pid, wh), (n, q_, v) in agg.items()]
     rows.sort(key=lambda r: -r[4])
     tv = sum(r[4] for r in rows)
     for r in rows:
@@ -302,27 +382,81 @@ def stock_units(sc):
                 col("القيمة بالتكلفة"), col("الحصة", "pct")],
                rows, sc, ["المجموع", "", sum(r[2] for r in rows), sum(r[3] for r in rows), tv, 1.0 if tv else None],
                chart={"type": "hbar", "labels": [f"{r[0]} — {r[1]}" for r in rows], "series": [{"name": "القيمة", "values": [r[4] for r in rows]}]},
-               subtitle="كما في آخر مزامنة")
+               subtitle=as_of_text(sc), notes=_stock_note(sc))
 
 
-def stock_items(sc, limit=300):
-    q = (sc.base([Fact.item, Fact.project_id, Fact.branch, Fact.qty, Fact.amount], "stock", dated=False)
-         .where(Fact.qty != 0).order_by(Fact.amount.desc()).limit(limit))
-    rows = [[i, it, sc.unit.get(pid, ""), wh or "—", float(q_ or 0), float(v or 0), pct(float(v or 0), float(q_ or 0))]
-            for i, (it, pid, wh, q_, v) in enumerate(sc.rows(q), 1)]
+def stock_items(sc, limit=1000):
+    data = sorted(stock_rows(sc), key=lambda r: -r[4])
+    rows = [[i, it, sc.unit.get(pid, ""), wh or "—", q_, v, pct(v, q_)] for i, (pid, wh, it, q_, v) in enumerate(data[:limit], 1)]
     return rep("stock_items", "أرصدة الأصناف",
                [col("#", "int"), col("الصنف", "text"), col("المنظومة", "text"), col("المخزن", "text"),
                 col("الكمية", "int"), col("القيمة بالتكلفة"), col("تكلفة الوحدة")],
-               rows, sc, subtitle=f"أعلى {limit} صنف حسب القيمة · كما في آخر مزامنة")
+               rows, sc, ["", f"{len(data)} صنف", "", "", sum(r[3] for r in data), sum(r[4] for r in data), None],
+               subtitle=as_of_text(sc) + " · مرتبة حسب القيمة", notes=_stock_note(sc))
 
 
-def stock_low(sc, threshold=3, limit=200):
-    q = (sc.base([Fact.item, Fact.project_id, Fact.branch, Fact.qty, Fact.amount], "stock", dated=False)
-         .where(Fact.qty <= threshold).order_by(Fact.qty).limit(limit))
-    rows = [[i, it, sc.unit.get(pid, ""), wh or "—", float(q_ or 0)] for i, (it, pid, wh, q_, v) in enumerate(sc.rows(q), 1)]
+def stock_low(sc, threshold=3, limit=300):
+    data = sorted([r for r in stock_rows(sc) if r[3] <= threshold], key=lambda r: r[3])
+    rows = [[i, it, sc.unit.get(pid, ""), wh or "—", q_] for i, (pid, wh, it, q_, v) in enumerate(data[:limit], 1)]
     return rep("stock_low", "أصناف تحت الحد الأدنى",
                [col("#", "int"), col("الصنف", "text"), col("المنظومة", "text"), col("المخزن", "text"), col("الرصيد", "int")],
-               rows, sc, subtitle=f"الرصيد {threshold} أو أقل (السالب يعني خطأ في الحركة)")
+               rows, sc, subtitle=f"{as_of_text(sc)} · الرصيد {threshold} أو أقل (السالب يعني خطأ في الحركة)")
+
+
+def stock_movement(sc, limit=1500):
+    """Opening, in, out and closing per item for the period."""
+    if not has_moves(sc):
+        return rep("stock_movement", "حركة المخزون خلال الفترة", [col("الصنف", "text")], [], sc,
+                   notes=["يحتاج ربط حركة المخزون (stock_moves) من المنظومة."])
+    closing = {(p, w, i): (q_, v) for p, w, i, q_, v in stock_rows(sc)}
+    q = sc.base([Fact.project_id, Fact.branch, Fact.item, Fact.channel,
+                 func.sum(case((Fact.qty > 0, Fact.qty), else_=0)), func.sum(case((Fact.qty < 0, -Fact.qty), else_=0)),
+                 func.sum(case((Fact.qty > 0, Fact.amount), else_=0)), func.sum(case((Fact.qty < 0, -Fact.amount), else_=0))],
+                "stock_moves").group_by(Fact.project_id, Fact.branch, Fact.item, Fact.channel)
+    mv = defaultdict(lambda: {"in": 0.0, "out": 0.0, "vin": 0.0, "vout": 0.0, "sold": 0.0, "bought": 0.0})
+    for pid, wh, it, kind, qi, qo, vi, vo in sc.rows(q):
+        m = mv[(pid, wh or "", it)]
+        m["in"] += float(qi or 0); m["out"] += float(qo or 0); m["vin"] += float(vi or 0); m["vout"] += float(vo or 0)
+        if kind and "بيع" in kind and "مرتجع" not in kind:
+            m["sold"] += float(qo or 0)
+        if kind and "شراء" in kind and "مرتجع" not in kind:
+            m["bought"] += float(qi or 0)
+    rows = []
+    for k in set(closing) | set(mv):
+        cq, cv = closing.get(k, (0.0, 0.0))
+        m = mv.get(k, {"in": 0.0, "out": 0.0, "vin": 0.0, "vout": 0.0, "sold": 0.0, "bought": 0.0})
+        oq = cq - m["in"] + m["out"]
+        unit = cv / cq if cq else ((m["vin"] / m["in"]) if m["in"] else 0.0)
+        rows.append([k[2], sc.unit.get(k[0], ""), k[1] or "—", oq, m["in"], m["out"], cq, cv if cq else 0.0, oq * unit])
+    rows.sort(key=lambda r: -(r[5] + r[4]))
+    rows = rows[:limit]
+    for i, r in enumerate(rows, 1):
+        r.insert(0, i)
+    tot = ["", f"{len(rows)} صنف", "", "", sum(r[4] for r in rows), sum(r[5] for r in rows), sum(r[6] for r in rows),
+           sum(r[7] for r in rows), sum(r[8] for r in rows)]
+    for r in rows:
+        r.pop()   # opening value used only for checks
+    return rep("stock_movement", "حركة المخزون خلال الفترة (أول المدة، وارد، صادر، آخر المدة)",
+               [col("#", "int"), col("الصنف", "text"), col("المنظومة", "text"), col("المخزن", "text"), col("رصيد أول المدة", "int"),
+                col("الوارد", "int"), col("الصادر", "int"), col("رصيد آخر المدة", "int"), col("قيمة آخر المدة")],
+               rows, sc, tot[:9], notes=["الوارد: مشتريات ومرتجعات بيع وتسويات جرد. الصادر: مبيعات ومرتجعات شراء وتالف."])
+
+
+def item_card(sc, item):
+    """Movement card for one item with running balance."""
+    q = (sc.base([Fact.date, Fact.doc, Fact.channel, Fact.branch, Fact.qty, Fact.amount], "stock_moves")
+         .where(Fact.item == item).order_by(Fact.date, Fact.id))
+    data = sc.rows(q)
+    opening = sum(r[3] for r in stock_rows(sc, sc.start - timedelta(days=1)) if r[2] == item)
+    bal = opening
+    rows = [["", "", "رصيد أول المدة", "", None, None, bal]]
+    for d, doc, kind, wh, q_, v in data:
+        q_ = float(q_ or 0)
+        bal += q_
+        rows.append([d, doc, kind or "", wh or "", q_ if q_ > 0 else None, -q_ if q_ < 0 else None, bal])
+    return rep("item_card", f"كارت الصنف: {item}",
+               [col("التاريخ", "date"), col("المستند", "text"), col("الحركة", "text"), col("المخزن", "text"),
+                col("وارد", "int"), col("صادر", "int"), col("الرصيد", "int")], rows, sc)
 
 
 # ================================================================== PURCHASES
@@ -405,7 +539,51 @@ def cash_period(sc, gran=None):
 def employees(sc):
     rows = [[i, n, v] for i, (n, v) in enumerate(bal_list(sc, "e"), 1)]
     return rep("employees", "سلف الموظفين", [col("#", "int"), col("الموظف", "text"), col("الرصيد")], rows, sc,
-               ["", "المجموع", sum(r[2] for r in rows)], subtitle="كما في آخر مزامنة · تُخصم من المرتبات")
+               ["", "المجموع", sum(r[2] for r in rows)], subtitle=as_of_text(sc) + " · تُخصم من المرتبات")
+
+
+def _vouchers(sc, direction):
+    col_amt = Fact.amount if direction == "in" else func.coalesce(Fact.amount2, 0)
+    q = (sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.channel, Fact.item, col_amt], "cash")
+         .where(col_amt > 0).order_by(Fact.date, Fact.doc))
+    return [r for r in sc.rows(q) if (r[4] or "") != "تحويلات داخلية"]
+
+
+def vouchers(sc, direction="in", limit=3000):
+    data = _vouchers(sc, direction)
+    rows = [[doc, d, acc or "", party or "", ch or "", desc or "", float(a or 0)] for doc, d, acc, party, ch, desc, a in data[:limit]]
+    by = defaultdict(float)
+    for r in rows:
+        by[r[4] or "أخرى"] += r[6]
+    top = sorted(by.items(), key=lambda kv: -kv[1])[:10]
+    title = "إذونات القبض" if direction == "in" else "إذونات الصرف"
+    return rep(f"vouchers_{direction}", title,
+               [col("رقم الإذن", "text"), col("التاريخ", "date"), col("الخزينة / المصرف", "text"), col("الطرف", "text"),
+                col("النوع", "text"), col("البيان", "text"), col("القيمة")],
+               rows, sc, ["المجموع", f"{len(data)} إذن", "", "", "", "", sum(float(r[6] or 0) for r in data)],
+               chart={"type": "hbar", "labels": [k for k, _ in top], "series": [{"name": "القيمة", "values": [v for _, v in top]}]},
+               notes=[] if len(data) <= limit else [f"يظهر أول {limit} إذن. ضيّق الفترة لعرض الباقي."])
+
+
+def transfers(sc):
+    q = (sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.item, func.coalesce(Fact.amount2, 0)], "cash")
+         .where(Fact.channel == "تحويلات داخلية", func.coalesce(Fact.amount2, 0) > 0).order_by(Fact.date))
+    rows = [[doc, d, frm or "", to or "", desc or "", float(a or 0)] for doc, d, frm, to, desc, a in sc.rows(q)]
+    return rep("transfers", "التحويلات بين الخزائن والمصارف",
+               [col("رقم الإذن", "text"), col("التاريخ", "date"), col("من", "text"), col("إلى", "text"), col("البيان", "text"), col("القيمة")],
+               rows, sc, ["المجموع", f"{len(rows)} تحويل", "", "", "", sum(r[5] for r in rows)])
+
+
+def voucher_detail(sc, doc):
+    q = sc.base([Fact.doc, Fact.date, Fact.branch, Fact.party, Fact.channel, Fact.item, Fact.amount,
+                 func.coalesce(Fact.amount2, 0), Fact.project_id], "cash", dated=False).where(Fact.doc == doc)
+    r = sc.rows(q)
+    if not r:
+        return None
+    d, dt, acc, party, ch, desc, i, o, pid = r[0]
+    i, o = float(i or 0), float(o or 0)
+    return {"doc": d, "date": dt, "account": acc or "", "party": party or "", "kind": ch or "", "desc": desc or "",
+            "direction": "in" if i >= o else "out", "amount": i if i >= o else o, "unit": sc.unit.get(pid, "")}
 
 
 # ================================================================== RECEIVABLES / PAYABLES
@@ -418,7 +596,7 @@ def _aging(sc):
     bals = [(p, v) for p, v in bal_list(sc, "c") if v > 0]
     if not bals:
         return [], []
-    q = (sc.base([Fact.party, Fact.date, func.sum(Fact.amount)], "sales", dated=False)
+    q = (sc.base([Fact.party, Fact.date, func.sum(Fact.amount)], "sales", start=date(1900, 1, 1))
          .where(Fact.party.in_([p for p, _ in bals]), Fact.amount > 0).group_by(Fact.party, Fact.date))
     hist = defaultdict(list)
     for p, d, a in sc.rows(q):
@@ -487,7 +665,7 @@ def payables(sc):
     return rep("payables", "أرصدة الموردين والديون على النشاط",
                [col("#", "int"), col("الدائن", "text"), col("الرصيد")], rows, sc, ["", "المجموع", sum(r[2] for r in rows)],
                chart={"type": "hbar", "labels": [r[1] for r in rows[:10]], "series": [{"name": "الرصيد", "values": [r[2] for r in rows[:10]]}]},
-               subtitle="كما في آخر مزامنة · البنود اليدوية من إعداد مجموعة التقارير")
+               subtitle=as_of_text(sc) + " · البنود اليدوية من إعداد مجموعة التقارير")
 
 
 # ================================================================== ACCOUNTING
@@ -551,6 +729,23 @@ def income_statement(sc, gran=None):
                notes=notes, subtitle=f"{sc.period_text} · المبالغ بين قوسين تُطرح")
 
 
+FIN_WORDS = ("مسحوبات", "شريك", "شركاء", "مستثمر", "قرض", "رأس مال", "راس مال", "تمويل")
+INV_WORDS = ("تأسيس", "تاسيس", "بناء", "أصول", "اصول", "سيارة", "معدات", "أثاث المحل", "ديكور")
+
+
+def cash_section(cat):
+    c = cat or ""
+    if c == "تحويلات داخلية":
+        return "x"
+    if c.startswith("رصيد افتتاحي"):
+        return "o"
+    if any(w in c for w in FIN_WORDS):
+        return "f"
+    if any(w in c for w in INV_WORDS):
+        return "i"
+    return "op"
+
+
 def cash_flow(sc, gran=None):
     gran = gran or sc.gran
     keys = period_keys(sc.start, sc.end, gran)
@@ -558,14 +753,16 @@ def cash_flow(sc, gran=None):
         keys = keys[-sc.max_cols:]
     q = sc.base([Fact.date, Fact.channel, Fact.party, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
                 "cash", start=keys[0]).group_by(Fact.date, Fact.channel, Fact.party)
-    cin, cout = defaultdict(lambda: defaultdict(float)), defaultdict(lambda: defaultdict(float))
+    flows = defaultdict(lambda: defaultdict(float))    # signed: + in, - out
     for d, ch, party, i, o in sc.rows(q):
         if not d:
             continue
         k = period_key(d, gran)
         cat = "تحويلات داخلية" if party in sc.internal else (ch or "")
-        cin[cat or "مقبوضات أخرى"][k] += float(i or 0)
-        cout[cat or "مدفوعات أخرى"][k] += float(o or 0)
+        if float(i or 0):
+            flows[(cat or "مقبوضات أخرى", "in")][k] += float(i or 0)
+        if float(o or 0):
+            flows[(cat or "مدفوعات أخرى", "out")][k] -= float(o or 0)
     q0 = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
                  start=date(1900, 1, 1), end=keys[0] - timedelta(days=1))
     i0, o0 = sc.rows(q0)[0]
@@ -573,31 +770,40 @@ def cash_flow(sc, gran=None):
     rows, styles = [], []
 
     def add(label, vals, style=""):
-        rows.append([label] + vals + [sum(v or 0 for v in vals)]); styles.append(style)
+        rows.append([label] + vals + [None if style == "head" else sum(v or 0 for v in vals)]); styles.append(style)
 
-    add("المقبوضات", [None] * len(keys), "head"); rows[-1][-1] = None
-    for c in sorted(cin, key=lambda c: -sum(cin[c].values())):
-        if sum(cin[c].values()):
-            add(c, [cin[c].get(k, 0) for k in keys])
-    tin = [sum(cin[c].get(k, 0) for c in cin) for k in keys]
-    add("مجموع المقبوضات", tin, "sub")
-    add("المدفوعات", [None] * len(keys), "head"); rows[-1][-1] = None
-    for c in sorted(cout, key=lambda c: -sum(cout[c].values())):
-        if sum(cout[c].values()):
-            add(c, [-cout[c].get(k, 0) for k in keys])
-    tout = [sum(cout[c].get(k, 0) for c in cout) for k in keys]
-    add("مجموع المدفوعات", [-v for v in tout], "sub")
-    net = [a - b for a, b in zip(tin, tout)]
-    add("صافي التدفق النقدي", net, "total")
+    sections = [("op", "التدفقات من الأنشطة التشغيلية", "صافي التدفق من الأنشطة التشغيلية"),
+                ("i", "التدفقات من الأنشطة الاستثمارية", "صافي التدفق من الأنشطة الاستثمارية"),
+                ("f", "التدفقات من الأنشطة التمويلية", "صافي التدفق من الأنشطة التمويلية"),
+                ("o", "أرصدة افتتاحية وتسويات", "صافي الأرصدة الافتتاحية والتسويات"),
+                ("x", "التحويلات بين الخزائن", "صافي التحويلات الداخلية")]
+    net = [0.0] * len(keys)
+    tin = [0.0] * len(keys)
+    tout = [0.0] * len(keys)
+    for code, head, foot in sections:
+        items = [(c, dr) for (c, dr) in flows if cash_section(c) == code]
+        if not items:
+            continue
+        add(head, [None] * len(keys), "head")
+        items.sort(key=lambda cd: (cd[1] != "in", -abs(sum(flows[cd].values()))))
+        sub = [0.0] * len(keys)
+        for c, dr in items:
+            vals = [flows[(c, dr)].get(k, 0) for k in keys]
+            add(("مقبوضات: " if dr == "in" else "مدفوعات: ") + c, vals)
+            for j, v in enumerate(vals):
+                sub[j] += v
+                if code != "x":
+                    (tin if v > 0 else tout)[j] += abs(v)
+        add(foot, sub, "sub")
+        net = [a + b for a, b in zip(net, sub)]
+    add("صافي التغير في النقدية", net, "total")
     bal, op_list, cl_list = opening, [], []
     for n in net:
         op_list.append(bal); bal += n; cl_list.append(bal)
     rows.append(["رصيد النقدية أول الفترة"] + op_list + [opening]); styles.append("")
     rows.append(["رصيد النقدية آخر الفترة"] + cl_list + [bal]); styles.append("sub")
     labels = [period_label(k, gran) for k in keys]
-    notes = []
-    if not any(c for c in cin if c not in ("مقبوضات أخرى", "تحويلات داخلية")):
-        notes.append("لتصنيف الحركات (تحصيل زبائن، دفع موردين، مصاريف، سلف) أضف عمود نوع الحركة (category) في ربط حركة الخزينة.")
+    notes = ["التصنيف حسب نوع الحركة في المنظومة: المسحوبات والشركاء والقروض تمويلية، والتأسيس والأصول استثمارية، والباقي تشغيلي."]
     return rep(f"cashflow_{gran}", {"week": "قائمة التدفقات النقدية الأسبوعية", "month": "قائمة التدفقات النقدية الشهرية",
                                     "quarter": "قائمة التدفقات النقدية ربع السنوية", "year": "قائمة التدفقات النقدية السنوية",
                                     "day": "التدفقات النقدية اليومية"}[gran],
@@ -606,51 +812,72 @@ def cash_flow(sc, gran=None):
                notes=notes)
 
 
-def balance_sheet(sc):
-    q = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash", start=date(1900, 1, 1))
-    i, o = sc.rows(q)[0]
+def _bs_values(sc, at):
+    """Ordered [(label, value, style)] for the balance sheet at date `at`."""
+    import copy
+    s2 = copy.copy(sc)
+    s2.end = at
+    s2._fa = None
+    s2._cache = {}
+    q = s2.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash", start=date(1900, 1, 1), end=at)
+    i, o = s2.rows(q)[0]
     cash = float(i or 0) - float(o or 0)
-    stock = sc.rows(sc.base([Fact.project_id, func.sum(Fact.amount)], "stock", dated=False).group_by(Fact.project_id))
-    rec = sum(v for _, v in bal_list(sc, "c") if v > 0)
-    adv = sum(v for _, v in bal_list(sc, "c") if v < 0)
-    emp = sum(v for _, v in bal_list(sc, "e"))
-    sup = sum(v for _, v in bal_list(sc, "s"))
-    rows, styles = [], []
-
-    def add(label, v, style=""):
-        rows.append([label, v]); styles.append(style)
-
-    add("الأصول", None, "head")
+    stock = defaultdict(float)
+    for pid, wh, it, q_, v in stock_rows(s2, at):
+        stock[pid] += v
+    cbal = bal_list(s2, "c")
+    rec = sum(v for _, v in cbal if v > 0)
+    adv = sum(v for _, v in cbal if v < 0)
+    emp = sum(v for _, v in bal_list(s2, "e"))
+    sup = sum(v for _, v in bal_list(s2, "s"))
+    out = [("الأصول", None, "head")]
     A = 0.0
-    for pid, v in stock:
-        add(f"مخزون {sc.unit.get(pid, '')}", float(v or 0)); A += float(v or 0)
-    add("ذمم الزبائن", rec); A += rec
-    add("سلف الموظفين", emp); A += emp
-    add("النقدية بالخزائن والمصارف", cash); A += cash
+    for pid in sc.pids:
+        if pid in stock:
+            out.append((f"مخزون {sc.unit.get(pid, '')}", stock[pid], "")); A += stock[pid]
+    out += [("ذمم الزبائن", rec, ""), ("سلف الموظفين", emp, ""), ("النقدية بالخزائن والمصارف", cash, "")]
+    A += rec + emp + cash
     for m in sc.manual:
         if m["side"] == "A":
-            add(m["name"], m["amount"]); A += m["amount"]
-    add("مجموع الأصول", A, "sub")
-    add("الالتزامات", None, "head")
-    L = 0.0
-    add("أرصدة الموردين", sup); L += sup
-    if adv:
-        add("دفعات مقدمة من زبائن", -adv); L += -adv
+            out.append((m["name"], m["amount"], "")); A += m["amount"]
+    out.append(("مجموع الأصول", A, "sub"))
+    out.append(("الالتزامات", None, "head"))
+    L = sup
+    out.append(("أرصدة الموردين", sup, ""))
+    out.append(("دفعات مقدمة من زبائن", -adv, "")); L += -adv
     for m in sc.manual:
         if m["side"] == "L":
-            add(m["name"], m["amount"]); L += m["amount"]
-    add("مجموع الالتزامات", L, "sub")
-    add("حقوق الملكية", None, "head")
-    E_manual = 0.0
+            out.append((m["name"], m["amount"], "")); L += m["amount"]
+    out.append(("مجموع الالتزامات", L, "sub"))
+    out.append(("حقوق الملكية", None, "head"))
+    E = 0.0
     for m in sc.manual:
         if m["side"] == "E":
-            add(m["name"], m["amount"]); E_manual += m["amount"]
-    add("رأس المال الحالي (الأصول − الالتزامات" + (" − حصص الشركاء" if E_manual else "") + ")", A - L - E_manual)
-    add("مجموع حقوق الملكية", A - L, "total")
-    return rep("balance", "قائمة المركز المالي", [col("البند", "text"), col("المبلغ")], rows, sc, styles=styles,
+            out.append((m["name"], m["amount"], "")); E += m["amount"]
+    out.append(("رأس المال الحالي", A - L - E, ""))
+    out.append(("مجموع حقوق الملكية", A - L, "total"))
+    return out, A, L
+
+
+def balance_sheet(sc):
+    prev = sc.start - timedelta(days=1)
+    cur, A, L = _bs_values(sc, sc.end)
+    old, A0, L0 = _bs_values(sc, prev)
+    old_map = {lab: v for lab, v, st in old}
+    rows, styles = [], []
+    for lab, v, st in cur:
+        o = old_map.get(lab)
+        ch = (v - o) if (v is not None and o is not None) else None
+        rows.append([lab, v, o, ch]); styles.append(st)
+    notes = ["الأرصدة في التاريخين محسوبة من الرصيد الحالي في المنظومة مع خصم الحركات اللي بعد كل تاريخ.",
+             "رأس المال الحالي = الأصول − الالتزامات − حصص الشركاء المسجلة يدوياً."]
+    if not has_moves(sc):
+        notes.append("المخزون في التاريخ السابق يحتاج ربط حركة المخزون؛ يظهر بالرصيد الحالي.")
+    return rep("balance", "قائمة المركز المالي (الميزانية)",
+               [col("البند", "text"), col("في " + sc.end.strftime("%d/%m/%Y")), col("في " + prev.strftime("%d/%m/%Y")), col("التغير")],
+               rows, sc, styles=styles,
                chart={"type": "hbar", "labels": ["الأصول", "الالتزامات", "حقوق الملكية"], "series": [{"name": "", "values": [A, L, A - L]}]},
-               subtitle=f"كما في {sc.end.strftime('%d/%m/%Y')} · المخزون والأرصدة من آخر مزامنة",
-               notes=["المخزون والأرصدة لقطة حالية من المنظومة، والنقدية محسوبة من حركة الخزائن حتى تاريخ نهاية الفترة."])
+               subtitle=f"مقارنة بين {prev.strftime('%d/%m/%Y')} و {sc.end.strftime('%d/%m/%Y')}", notes=notes)
 
 
 def expenses_report(sc, gran=None):
@@ -670,7 +897,7 @@ def summary(sc):
     net, gp = t[4], t[6]
     exp = sum(float(v or 0) for (v,) in sc.rows(sc.base([func.sum(Fact.amount)], "expenses")))
     rec = sum(v for _, v in bal_list(sc, "c") if v > 0)
-    stock = sum(float(v or 0) for (v,) in sc.rows(sc.base([func.sum(Fact.amount)], "stock", dated=False)))
+    stock = sum(r[4] for r in stock_rows(sc))
     sup = sum(v for _, v in bal_list(sc, "s")) + sum(m["amount"] for m in sc.manual if m["side"] == "L")
     per, tot = _aging(sc)
     old = tot[-1] if tot else 0
@@ -694,6 +921,7 @@ MODULES = OrderedDict([
         ("stock_units", "الأرصدة حسب الوحدة", lambda sc: stock_units(sc)),
         ("stock_items", "أرصدة الأصناف", lambda sc: stock_items(sc)),
         ("stock_low", "أصناف تحت الحد", lambda sc: stock_low(sc)),
+        ("stock_movement", "حركة المخزون (أول وآخر المدة)", lambda sc: stock_movement(sc)),
     ]}),
     ("purchases", {"title": "المشتريات", "group": "op", "reports": [
         ("purchases_period", "المشتريات حسب الفترة", lambda sc: purchases_period(sc)),
@@ -701,6 +929,9 @@ MODULES = OrderedDict([
         ("purchases_items", "حسب الصنف", lambda sc: purchases_items(sc)),
     ]}),
     ("cash", {"title": "الخزائن والمصارف", "group": "op", "reports": [
+        ("vouchers_in", "إذونات القبض", lambda sc: vouchers(sc, "in")),
+        ("vouchers_out", "إذونات الصرف", lambda sc: vouchers(sc, "out")),
+        ("transfers", "التحويلات بين الخزائن", lambda sc: transfers(sc)),
         ("cash_accounts", "أرصدة وحركة الخزائن", lambda sc: cash_accounts(sc)),
         ("cash_period", "المقبوضات والمدفوعات", lambda sc: cash_period(sc)),
         ("employees", "سلف الموظفين", lambda sc: employees(sc)),
@@ -731,7 +962,8 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "expenses"]
 
 
-FULL_SKIP = {"sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low"}
+FULL_SKIP = {"sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+             "vouchers_in", "vouchers_out", "transfers"}
 
 
 def build(sc, module=None, report=None, modules=None):
@@ -752,3 +984,55 @@ def build(sc, module=None, report=None, modules=None):
             reps.insert(0, sales_period(sc, sc.gran if sc.gran != "day" else "month"))
         out.append((MODULES[m]["title"], reps))
     return out
+
+
+# ================================================================== amount in words (تفقيط)
+
+_ONES = ["", "واحد", "اثنان", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة", "عشرة",
+         "أحد عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"]
+_TENS = ["", "", "عشرون", "ثلاثون", "أربعون", "خمسون", "ستون", "سبعون", "ثمانون", "تسعون"]
+_HUND = ["", "مائة", "مائتان", "ثلاثمائة", "أربعمائة", "خمسمائة", "ستمائة", "سبعمائة", "ثمانمائة", "تسعمائة"]
+
+
+def _below_1000(n):
+    h, r = divmod(n, 100)
+    parts = [_HUND[h]] if h else []
+    if r:
+        if r < 20:
+            parts.append(_ONES[r])
+        else:
+            t, o = divmod(r, 10)
+            parts.append((_ONES[o] + " و" if o else "") + _TENS[t])
+    return " و".join(parts)
+
+
+def _scale(n, one, two, few, many):
+    if n == 1:
+        return one
+    if n == 2:
+        return two
+    w = _below_1000(n)
+    return f"{w} {few if 3 <= n <= 10 else many}"
+
+
+def amount_words(x):
+    """Libyan dinar amount in Arabic words, e.g. 1250.5 -> ألف ومائتان وخمسون ديناراً و500 درهم."""
+    x = round(float(x or 0), 3)
+    n = int(x)
+    dirham = int(round((x - n) * 1000))
+    if n == 0 and not dirham:
+        return "صفر دينار"
+    parts = []
+    for div, names in ((10 ** 9, ("مليار", "ملياران", "مليارات", "مليار")),
+                       (10 ** 6, ("مليون", "مليونان", "ملايين", "مليون")),
+                       (1000, ("ألف", "ألفان", "آلاف", "ألف"))):
+        q_, n = divmod(n, div)
+        if q_:
+            parts.append(_scale(q_, *names))
+    if n:
+        parts.append(_below_1000(n))
+    txt = " و".join(p for p in parts if p)
+    out = (txt + " دينار ليبي") if txt else ""
+    if dirham:
+        out += (" و" if out else "") + f"{dirham} درهم"
+    return out + " فقط لا غير"

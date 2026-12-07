@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>{{ 'إذن قبض' if v.direction == 'in' else 'إذن صرف' }} {{ v.doc }}</title>
+<style>
+@font-face{font-family:"KufiL";font-weight:400;src:url("{{ font_base }}noto-kufi-arabic-latin-400-normal.ttf")}
+@font-face{font-family:"KufiL";font-weight:700;src:url("{{ font_base }}noto-kufi-arabic-latin-700-normal.ttf")}
+@font-face{font-family:"KufiA";font-weight:400;src:url("{{ font_base }}noto-kufi-arabic-arabic-400-normal.ttf")}
+@font-face{font-family:"KufiA";font-weight:700;src:url("{{ font_base }}noto-kufi-arabic-arabic-700-normal.ttf")}
+@page{size:A5 landscape;margin:10mm}
+*{box-sizing:border-box}
+body{font-family:KufiL,KufiA,sans-serif;color:#1B2430;margin:0;font-size:10pt}
+.v{border:2px solid #13202B;border-radius:6px;padding:7mm 8mm;position:relative}
+.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #13202B;padding-bottom:3mm}
+.co{font-size:12pt;font-weight:700}.sub{font-size:8.5pt;color:#5B6B78}
+.ttl{font-size:17pt;font-weight:700;color:{{ '#0F766E' if v.direction == 'in' else '#9A3412' }}}
+.no{font-size:9.5pt;text-align:left}
+.amt{display:inline-block;border:1.5px solid #13202B;border-radius:4px;padding:1.5mm 5mm;font-size:14pt;font-weight:700;direction:ltr;margin-top:1mm}
+table{width:100%;border-collapse:collapse;margin-top:5mm}
+td{padding:2.2mm 2mm;border-bottom:1px dotted #AEB9C2;vertical-align:top}
+td.l{width:30mm;color:#5B6B78;white-space:nowrap}
+.sig{display:flex;justify-content:space-between;margin-top:10mm;font-size:9pt}
+.sig div{width:30%;text-align:center;border-top:1px solid #1B2430;padding-top:1.5mm}
+.toolbar{position:fixed;top:10px;left:10px;display:flex;gap:6px}
+.toolbar a,.toolbar button{font-family:inherit;font-size:13px;padding:7px 14px;border-radius:7px;border:1px solid #CBD3DA;background:#fff;color:#1B2430;text-decoration:none;cursor:pointer}
+.toolbar .p{background:#0F766E;border-color:#0F766E;color:#fff}
+@media screen{body{background:#E9ECEF;padding:40px 0}.v{max-width:200mm;margin:0 auto;background:#fff}}
+@media print{.toolbar{display:none}}
+</style>
+</head>
+<body>
+{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">طباعة</button><a href="/reports/voucher?g={{ sc.group.id }}&doc={{ v.doc|urlencode }}&pdf=1">PDF</a></div>{% endif %}
+<div class="v">
+  <div class="top">
+    <div><div class="co">{{ sc.name }}</div><div class="sub">{{ v.unit }} · قسم الحسابات</div></div>
+    <div class="ttl">{{ 'إذن قبض' if v.direction == 'in' else 'إذن صرف' }}</div>
+    <div class="no">رقم: <b>{{ v.doc }}</b><br>التاريخ: <b>{{ v.date.strftime('%d/%m/%Y') if v.date else '' }}</b></div>
+  </div>
+  <div style="margin-top:4mm">المبلغ: <span class="amt">{{ fmt_money(v.amount) }} د.ل</span></div>
+  <table>
+    <tr><td class="l">{{ 'استلمنا من' if v.direction == 'in' else 'صرفنا إلى' }}</td><td><b>{{ v.party or '—' }}</b></td></tr>
+    <tr><td class="l">مبلغ وقدره</td><td>{{ words(v.amount) }}</td></tr>
+    <tr><td class="l">وذلك عن</td><td>{{ v.desc or '—' }}</td></tr>
+    <tr><td class="l">نوع الحركة</td><td>{{ v.kind or '—' }}</td></tr>
+    <tr><td class="l">{{ 'أودع في' if v.direction == 'in' else 'صرف من' }}</td><td>{{ v.account }}</td></tr>
+  </table>
+  <div class="sig"><div>المحاسب</div><div>{{ 'المستلم منه' if v.direction == 'in' else 'المستلم' }}</div><div>المدير المالي</div></div>
+</div>
+</body>
+</html>
