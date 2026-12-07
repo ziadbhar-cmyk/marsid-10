@@ -94,6 +94,7 @@ class Fact(Base):
     currency = Column(String(20), default="")   # original currency of the movement ("" = local)
     fx = Column(Float, nullable=True)            # amount in the original currency
     rate = Column(Float, nullable=True)          # local units per one unit of the currency
+    h = Column(String(40), nullable=True)        # fingerprint of the row content, to skip unchanged rows on sync
     synced_at = Column(DateTime, default=now)
 
     __table_args__ = (
@@ -136,11 +137,12 @@ def init_db():
     # columns added after the first release
     from sqlalchemy import inspect, text
     have = {c["name"] for c in inspect(engine).get_columns("facts")}
-    adds = {"currency": "VARCHAR(20) DEFAULT ''", "fx": "FLOAT", "rate": "FLOAT"}
+    adds = {"currency": "VARCHAR(20) DEFAULT ''", "fx": "FLOAT", "rate": "FLOAT", "h": "VARCHAR(40)"}
     with engine.begin() as con:
         for name, typ in adds.items():
             if name not in have:
                 con.execute(text(f"ALTER TABLE facts ADD COLUMN {name} {typ}"))
+        con.execute(text("CREATE INDEX IF NOT EXISTS ix_fact_party ON facts (project_id, dataset, party)"))
 
 
 def get_setting(db, key, default=""):

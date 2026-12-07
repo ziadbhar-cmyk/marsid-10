@@ -1,8 +1,9 @@
+from collections import defaultdict
 """Turn rows (dicts using the unified field names) into Fact records."""
 import hashlib
 from datetime import date, datetime
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from .datasets import DATASETS
 from .db import Fact, now
@@ -89,7 +90,8 @@ def row_to_fact(project_id, dataset, row):
             vals[col] = _txt(v, 300 if col == "item" else (20 if col == "currency" else 250))
     if "doc" in vals:
         vals["doc"] = vals["doc"][:120]
-    return Fact(project_id=project_id, dataset=dataset, uid=make_uid(dataset, lower),
+    fp = hashlib.sha1(repr(sorted((k, str(v)) for k, v in vals.items())).encode()).hexdigest()
+    return Fact(project_id=project_id, dataset=dataset, uid=make_uid(dataset, lower), h=fp,
                 synced_at=now(), **vals)
 
 
@@ -110,4 +112,66 @@ def upsert(db, project_id, dataset, rows, replace=False):
                                           Fact.uid.in_(uids[i:i + 500])))
     db.add_all(facts.values())
     db.commit()
+    bump()
     return len(facts)
+
+
+# ------------------------------------------------------------------ change-only sync
+# A full sync arrives in chunks. Instead of wiping the dataset and writing everything again,
+# compare every row with what is stored: insert new rows, rewrite changed rows, and at the
+# last chunk delete rows that disappeared. Unchanged data costs no writes, and readers never
+# see a half-empty dataset in the middle of a sync.
+
+_SESS = {}
+DATA_VERSION = {"v": 0}
+
+
+def bump():
+    DATA_VERSION["v"] += 1
+
+
+def sync_chunk(db, project_id, dataset, rows, key, first, last):
+    """Returns (rows received, rows written, rows deleted)."""
+    if dataset not in DATASETS:
+        raise ValueError(f"unknown dataset {dataset}")
+    sk = (project_id, dataset, key)
+    if first:
+        existing = defaultdict(list)
+        for fid, uid, h in db.execute(select(Fact.id, Fact.uid, Fact.h).where(
+                Fact.project_id == project_id, Fact.dataset == dataset)):
+            existing[uid].append((fid, h))
+        _SESS[sk] = {"existing": existing, "seen": set()}
+    sess = _SESS.get(sk)
+    if sess is None:            # server restarted in the middle of a sync: plain upsert, no deletions
+        n = upsert(db, project_id, dataset, rows)
+        if n:
+            bump()
+        return n, n, 0
+    facts = {}
+    for r in rows:
+        f = row_to_fact(project_id, dataset, r)
+        facts[f.uid] = f
+    ex, seen = sess["existing"], sess["seen"]
+    drop, add = [], []
+    for uid, f in facts.items():
+        seen.add(uid)
+        old = ex.get(uid)
+        if old and len(old) == 1 and old[0][1] == f.h:
+            continue
+        drop += [fid for fid, _ in (old or [])]
+        ex[uid] = []
+        add.append(f)
+    removed = 0
+    if last:
+        gone = [fid for uid, lst in ex.items() if uid not in seen for fid, _ in lst]
+        removed = len(gone)
+        drop += gone
+        _SESS.pop(sk, None)
+    for i in range(0, len(drop), 500):
+        db.execute(delete(Fact).where(Fact.id.in_(drop[i:i + 500])))
+    if add:
+        db.add_all(add)
+    db.commit()
+    if add or drop:
+        bump()
+    return len(facts), len(add), removed

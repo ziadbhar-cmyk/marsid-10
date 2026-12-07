@@ -37,6 +37,8 @@ def load_groups(db):
 
 def save_groups(db, groups):
     set_setting(db, "report_groups", json.dumps(groups, ensure_ascii=False))
+    from .ingest import bump
+    bump()
 
 
 def get_group(db, gid):

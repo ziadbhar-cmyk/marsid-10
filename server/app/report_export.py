@@ -41,6 +41,36 @@ def fmt(v, kind):
     return f"({s})" if n < 0 else s
 
 
+def col_widths(columns):
+    """Relative column widths (percent) so wide tables always fit the printed page."""
+    w = []
+    first_text = True
+    for c in columns:
+        k, lab = c.get("kind"), c.get("label", "")
+        if lab == "#":
+            x = 0.55
+        elif k == "text":
+            if lab in ("البيان", "الصنف", "المورد / الطرف", "الطرف", "الزبون", "الدائن", "البند") or first_text:
+                x = 3.2
+            else:
+                x = 1.8
+            first_text = False
+        elif k == "date":
+            x = 1.35
+        elif k in ("int", "pct", "rate"):
+            x = 1.0
+        else:
+            x = 1.55
+        w.append(x)
+    t = sum(w) or 1
+    return [round(x * 100 / t, 2) for x in w]
+
+
+def density(columns):
+    n = len(columns)
+    return "d3" if n >= 12 else "d2" if n >= 9 else "d1" if n >= 7 else ""
+
+
 def short(n):
     n = float(n or 0)
     a = abs(n)

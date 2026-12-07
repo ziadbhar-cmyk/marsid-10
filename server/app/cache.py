@@ -1,0 +1,68 @@
+"""Small in-memory cache for reports and exports.
+
+A report is computed once and served again until new data arrives (ingest bumps
+DATA_VERSION on every change) or the day changes. PDFs are built in a background
+thread, one at a time, so a heavy export never blocks the site or hits a timeout.
+"""
+import threading
+import time
+import traceback
+from collections import OrderedDict
+
+from .ingest import DATA_VERSION
+from .metrics import today
+
+MAX_BYTES = 80 * 1024 * 1024
+_store = OrderedDict()          # key -> (bytes, media_type, headers)
+_size = {"n": 0}
+_lock = threading.Lock()
+_pdf_lock = threading.Lock()
+JOBS = {}                       # key -> {"state": running|error, "t": started, "err": str}
+
+
+def key_for(request, kind):
+    items = sorted((k, v) for k, v in request.query_params.multi_items() if k != "_")
+    return (kind, request.url.path, tuple(items), DATA_VERSION["v"], str(today()))
+
+
+def get(key):
+    with _lock:
+        v = _store.get(key)
+        if v is not None:
+            _store.move_to_end(key)
+        return v
+
+
+def put(key, body, media_type, headers=None):
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    with _lock:
+        old = _store.pop(key, None)
+        if old:
+            _size["n"] -= len(old[0])
+        _store[key] = (body, media_type, headers or {})
+        _size["n"] += len(body)
+        while _size["n"] > MAX_BYTES and _store:
+            _, (b, _, _) = _store.popitem(last=False)
+            _size["n"] -= len(b)
+
+
+def run_job(key, fn):
+    """Start fn() in the background unless already running. fn returns (bytes, media_type, headers)."""
+    with _lock:
+        j = JOBS.get(key)
+        if j and j["state"] == "running":
+            return
+        JOBS[key] = {"state": "running", "t": time.time(), "err": ""}
+
+    def work():
+        try:
+            with _pdf_lock:
+                body, mt, hdr = fn()
+            put(key, body, mt, hdr)
+            JOBS.pop(key, None)
+        except Exception as e:
+            traceback.print_exc()
+            JOBS[key] = {"state": "error", "t": time.time(), "err": str(e)[:300]}
+
+    threading.Thread(target=work, daemon=True).start()
