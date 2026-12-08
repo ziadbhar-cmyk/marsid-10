@@ -17,7 +17,8 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
   <div><h1>{{ titles.get(d.ds, 'مستند') }} {{ d.doc }}</h1>
   <div class="sub">{{ d.unit }}{% if d.date %} · {{ d.date.strftime('%d/%m/%Y') }}{% endif %}</div></div>
   <div class="d-flex gap-2 no-print">
-    <button class="btn btn-sm btn-brand" onclick="window.print()"><i class="bi bi-printer"></i> طباعة</button>
+    {% if d.ds == 'purchases' %}<a class="btn btn-sm btn-brand" href="/reports/view?g={{ g }}&report=invoice_track&doc={{ d.doc|urlencode }}"><i class="bi bi-graph-up-arrow"></i> تتبع مبيعات الفاتورة</a>{% endif %}
+    <button class="btn btn-sm btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> طباعة</button>
     <a class="btn btn-sm btn-outline-secondary" href="javascript:history.back()">رجوع</a>
   </div>
 </div>

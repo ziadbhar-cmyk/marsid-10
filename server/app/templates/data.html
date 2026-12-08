@@ -55,13 +55,14 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
 <div class="small text-muted mb-2">{{ n_docs|money }} فاتورة{% if n_docs > docs|length %} (يعرض أحدث {{ docs|length }}){% endif %} · اضغط على رقم الفاتورة لعرض أصنافها وتفاصيلها</div>
 <div class="table-responsive"><table class="tbl">
 {% if dataset == 'purchases' %}
-<tr><th>رقم الفاتورة</th><th>رقمها في المنظومة</th><th>التاريخ</th><th>المورد</th><th class="num">الأصناف</th><th>العملة</th><th class="num">القيمة بالعملة</th><th class="num">سعر الصرف</th><th class="num">الإجمالي بالدينار</th><th class="num">المصاريف</th><th class="num">التكلفة الكلية</th></tr>
+<tr><th>رقم الفاتورة</th><th>رقمها في المنظومة</th><th>التاريخ</th><th>المورد</th><th class="num">الأصناف</th><th>العملة</th><th class="num">القيمة بالعملة</th><th class="num">سعر الصرف</th><th class="num">الإجمالي بالدينار</th><th class="num">المصاريف</th><th class="num">التكلفة الكلية</th><th></th></tr>
 {% for d in docs %}<tr><td><a href="/reports/doc?g=p{{ p.id }}&doc={{ d.doc|urlencode }}&ds=purchases"><b>{{ d.doc }}</b></a></td><td>{{ d.sysno }}</td><td>{{ d.date.strftime('%d/%m/%Y') if d.date else '' }}</td>
 <td>{% if d.party %}<a href="/reports/statement?g=p{{ p.id }}&party={{ d.party|urlencode }}">{{ d.party }}</a>{% endif %}</td><td class="num">{{ d.lines }}</td><td>{{ d.currency or 'دينار' }}</td>
-<td class="num">{{ d.fx|money(2) }}</td><td class="num">{{ d.rate|money(4) if d.rate else '' }}</td><td class="num">{{ d.amount|money(0) }}</td><td class="num">{{ d.exp|money(0) }}</td><td class="num"><b>{{ d.total|money(0) }}</b></td></tr>
+<td class="num">{{ d.fx|money(2) }}</td><td class="num">{{ d.rate|money(4) if d.rate else '' }}</td><td class="num">{{ d.amount|money(0) }}</td><td class="num">{{ d.exp|money(0) }}</td><td class="num"><b>{{ d.total|money(0) }}</b></td>
+<td><a class="btn btn-sm btn-outline-secondary py-0" href="/reports/view?g=p{{ p.id }}&report=invoice_track&doc={{ d.doc|urlencode }}">كم بعنا منها؟</a></td></tr>
 {% else %}<tr><td colspan="11" class="empty">لا توجد فواتير</td></tr>{% endfor %}
 {% if docs %}<tr class="sum"><td colspan="4">الإجمالي ({{ n_docs }} فاتورة)</td><td class="num">{{ docs|sum(attribute='lines') }}</td><td></td><td></td><td></td>
-<td class="num">{{ tot.goods|money(0) }}</td><td class="num">{{ tot.exp|money(0) }}</td><td class="num">{{ (tot.goods + tot.exp)|money(0) }}</td></tr>{% endif %}
+<td class="num">{{ tot.goods|money(0) }}</td><td class="num">{{ tot.exp|money(0) }}</td><td class="num">{{ (tot.goods + tot.exp)|money(0) }}</td><td></td></tr>{% endif %}
 {% else %}
 <tr><th>رقم الفاتورة</th><th>رقمها في المنظومة</th><th>التاريخ</th><th>الزبون</th><th class="num">الأصناف</th><th class="num">الكمية</th><th class="num">القيمة</th><th class="num">التكلفة</th><th class="num">الربح</th></tr>
 {% for d in docs %}<tr><td><a href="/reports/doc?g=p{{ p.id }}&doc={{ d.doc|urlencode }}&ds=sales"><b>{{ d.doc }}</b></a></td><td>{{ d.sysno }}</td><td>{{ d.date.strftime('%d/%m/%Y') if d.date else '' }}</td>
