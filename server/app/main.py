@@ -17,7 +17,7 @@ from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse, Re
                                Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import config as C
@@ -131,7 +131,19 @@ def render(request, name, **ctx):
         ctx["nav_projects"] = db.query(Project).order_by(Project.id).all()
     if db is not None:
         ctx["cur_g"], ctx["cur_g_name"], ctx["nav_groups"] = _nav_scope(request, db)
-    return templates.TemplateResponse(request, name, ctx)
+        # the page's own scope wins, so the menu always matches what is on screen
+        sc = ctx.get("sc")
+        gid = None
+        if sc is not None and getattr(sc, "group", None) and sc.group.get("id"):
+            gid, gname = sc.group["id"], sc.group.get("name", "")
+        elif ctx.get("p") is not None and getattr(ctx["p"], "id", None):
+            gid, gname = f"p{ctx['p'].id}", ctx["p"].name
+        if gid:
+            ctx["cur_g"], ctx["cur_g_name"] = gid, gname or ctx["cur_g_name"]
+    resp = templates.TemplateResponse(request, name, ctx)
+    if ctx.get("cur_g") and request.cookies.get("scope") != ctx["cur_g"]:
+        resp.set_cookie("scope", ctx["cur_g"], max_age=3600 * 24 * 365, httponly=True, samesite="lax")
+    return resp
 
 
 def project_or_404(db, pid):
@@ -308,7 +320,8 @@ def _search(db, g, q, limit=30):
     like = f"%{q}%"
     out = []
     names = {"purchases": "فاتورة شراء", "sales": "فاتورة بيع", "adjustments": "إيصال تعديل", "cash": "إذن"}
-    rows = db.execute(select(Fact.dataset, Fact.doc, func.min(Fact.date), func.max(Fact.party))
+    main_party = func.coalesce(func.max(case((func.coalesce(Fact.channel, "") == "مصاريف شراء", None), else_=Fact.party)), func.max(Fact.party))
+    rows = db.execute(select(Fact.dataset, Fact.doc, func.min(Fact.date), main_party)
                       .where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(list(names)),
                              or_(Fact.doc.ilike(like), Fact.extra.ilike(f'%"رقم الفاتورة في المنظومة": "{q}%')))
                       .group_by(Fact.dataset, Fact.doc).order_by(func.min(Fact.date).desc()).limit(8)).all()
@@ -906,6 +919,7 @@ def _qs(sc, gran=True):
 def reports_home(request: Request, g: str = "", start: str = "", end: str = "", gran: str = "month",
                  db=Depends(get_db), u=Depends(user)):
     groups = R.load_groups(db)
+    g = g or request.cookies.get("scope", "")
     sc = _scope(db, g, start, end, gran)
     if not sc:
         return render(request, "reports_index.html", _db=db, groups=groups, g=None, all_projects=[])

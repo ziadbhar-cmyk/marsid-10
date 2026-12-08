@@ -104,3 +104,18 @@ body.menu-open .side-shade{display:block;position:fixed;inset:0;background:rgba(
 .top h1{font-size:20px}
 .kcard .v{font-size:20px}
 }
+
+/* report toolbars and charts fit any screen */
+.rv-date{width:150px}.rv-gran{width:120px}
+.rv-chart svg,.card-body svg{max-width:100%;height:auto}
+.card-body{min-width:0}
+.main{overflow-x:clip}
+@media(max-width:900px){
+.rv-tools{width:100%}
+.rv-form{width:100%;display:grid!important;grid-template-columns:1fr 1fr;gap:6px!important}
+.rv-date,.rv-gran{width:100%!important}
+.rv-tools>a{flex:1;text-align:center}
+.tabs-bar{flex-wrap:nowrap!important;overflow-x:auto;white-space:nowrap}.tabs-bar button{padding:9px 10px}
+.kp .t{min-width:calc(50% - 6px);flex:1}
+.doc-head{grid-template-columns:1fr 1fr}
+}

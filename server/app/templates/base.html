@@ -20,7 +20,7 @@
 <script src="/static/vendor/chart.umd.min.js"></script>
 </head>
 <body>
-{% set g = cur_g or '' %}
+{% set ng = cur_g or '' %}
 {% set path = request.url.path %}
 {% set mod = request.query_params.get('module', '') %}
 {% set rpt = request.query_params.get('report', '') %}
@@ -31,21 +31,21 @@
     <form method="get" action="/scope" class="scope">
       <label for="scope-sel">الشركة</label>
       <select id="scope-sel" name="g" onchange="this.form.submit()">
-        {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == g }}>{{ grp.name }}</option>{% endfor %}
-        {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == g }}>{{ np.name }}</option>{% endfor %}
+        {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == ng }}>{{ grp.name }}</option>{% endfor %}
+        {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == ng }}>{{ np.name }}</option>{% endfor %}
       </select>
       <input type="hidden" name="next" value="{{ request.url.path }}">
     </form>
 
     <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
-    <a href="/reports/view?g={{ g }}&module=sales" class="{{ 'active' if mod == 'sales' }}"><i class="bi bi-graph-up"></i> المبيعات</a>
-    <a href="/reports/view?g={{ g }}&module=purchases" class="{{ 'active' if mod == 'purchases' or rpt == 'invoice_track' or path == '/reports/doc' }}"><i class="bi bi-receipt"></i> المشتريات والفواتير</a>
-    <a href="/reports/view?g={{ g }}&module=stock" class="{{ 'active' if mod == 'stock' or path == '/reports/item' }}"><i class="bi bi-box-seam"></i> المخزون والأصناف</a>
-    <a href="/reports/view?g={{ g }}&module=receivables" class="{{ 'active' if mod in ('receivables', 'payables', 'internal', 'adjustments') or path == '/reports/statement' }}"><i class="bi bi-people"></i> الحسابات والكشوفات</a>
-    <a href="/reports/view?g={{ g }}&module=cash" class="{{ 'active' if mod in ('cash', 'expenses') }}"><i class="bi bi-safe"></i> الخزينة والإذونات</a>
-    <a href="/reports/view?g={{ g }}&module=income" class="{{ 'active' if mod in ('income', 'cashflow', 'balance') }}"><i class="bi bi-journal-text"></i> القوائم المالية</a>
-    <a href="/reports/view?g={{ g }}&module=controls" class="{{ 'active' if mod == 'controls' }}"><i class="bi bi-shield-check"></i> الرقابة الداخلية</a>
-    <a href="/reports?g={{ g }}" class="{{ 'active' if path == '/reports' }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
+    <a href="/reports/view?g={{ ng }}&module=sales" class="{{ 'active' if mod == 'sales' }}"><i class="bi bi-graph-up"></i> المبيعات</a>
+    <a href="/reports/view?g={{ ng }}&module=purchases" class="{{ 'active' if mod == 'purchases' or rpt == 'invoice_track' or path == '/reports/doc' }}"><i class="bi bi-receipt"></i> المشتريات والفواتير</a>
+    <a href="/reports/view?g={{ ng }}&module=stock" class="{{ 'active' if mod == 'stock' or path == '/reports/item' }}"><i class="bi bi-box-seam"></i> المخزون والأصناف</a>
+    <a href="/reports/view?g={{ ng }}&module=receivables" class="{{ 'active' if mod in ('receivables', 'payables', 'internal', 'adjustments') or path == '/reports/statement' }}"><i class="bi bi-people"></i> الحسابات والكشوفات</a>
+    <a href="/reports/view?g={{ ng }}&module=cash" class="{{ 'active' if mod in ('cash', 'expenses') }}"><i class="bi bi-safe"></i> الخزينة والإذونات</a>
+    <a href="/reports/view?g={{ ng }}&module=income" class="{{ 'active' if mod in ('income', 'cashflow', 'balance') }}"><i class="bi bi-journal-text"></i> القوائم المالية</a>
+    <a href="/reports/view?g={{ ng }}&module=controls" class="{{ 'active' if mod == 'controls' }}"><i class="bi bi-shield-check"></i> الرقابة الداخلية</a>
+    <a href="/reports?g={{ ng }}" class="{{ 'active' if path == '/reports' }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
 
     <div class="sec">المشاريع والبيانات</div>
     {% for np in nav_projects or [] %}
@@ -66,10 +66,10 @@
         <label for="gq" class="visually-hidden">بحث</label>
         <i class="bi bi-search" aria-hidden="true"></i>
         <input id="gq" name="q" placeholder="ابحث عن فاتورة، صنف، مورد أو زبون…" value="{{ request.query_params.get('q', '') if path == '/search' else '' }}">
-        <input type="hidden" name="g" value="{{ g }}">
+        <input type="hidden" name="g" value="{{ ng }}">
         <div class="search-list" id="gq-list"></div>
       </form>
-      <a class="scope-chip" href="/reports?g={{ g }}" title="الشركة المختارة"><i class="bi bi-building"></i> {{ cur_g_name }}</a>
+      <a class="scope-chip" href="/reports?g={{ ng }}" title="الشركة المختارة"><i class="bi bi-building"></i> {{ cur_g_name }}</a>
     </header>
     <main class="main">
       {% block content %}{% endblock %}
@@ -79,10 +79,10 @@
 
 <nav class="bottom-nav" aria-label="التنقل">
   <a href="/" class="{{ 'on' if path == '/' }}"><i class="bi bi-house"></i>الرئيسية</a>
-  <a href="/reports/view?g={{ g }}&module=sales" class="{{ 'on' if mod == 'sales' }}"><i class="bi bi-graph-up"></i>المبيعات</a>
-  <a href="/reports/view?g={{ g }}&module=purchases" class="{{ 'on' if mod == 'purchases' }}"><i class="bi bi-receipt"></i>المشتريات</a>
-  <a href="/reports/view?g={{ g }}&module=stock" class="{{ 'on' if mod == 'stock' }}"><i class="bi bi-box-seam"></i>المخزون</a>
-  <a href="/reports/view?g={{ g }}&module=receivables" class="{{ 'on' if mod in ('receivables','payables') }}"><i class="bi bi-people"></i>الحسابات</a>
+  <a href="/reports/view?g={{ ng }}&module=sales" class="{{ 'on' if mod == 'sales' }}"><i class="bi bi-graph-up"></i>المبيعات</a>
+  <a href="/reports/view?g={{ ng }}&module=purchases" class="{{ 'on' if mod == 'purchases' }}"><i class="bi bi-receipt"></i>المشتريات</a>
+  <a href="/reports/view?g={{ ng }}&module=stock" class="{{ 'on' if mod == 'stock' }}"><i class="bi bi-box-seam"></i>المخزون</a>
+  <a href="/reports/view?g={{ ng }}&module=receivables" class="{{ 'on' if mod in ('receivables','payables') }}"><i class="bi bi-people"></i>الحسابات</a>
 </nav>
 
 <script src="/static/vendor/bootstrap.bundle.min.js"></script>
@@ -90,7 +90,7 @@
 (function(){
   const inp = document.getElementById('gq'), box = document.getElementById('gq-list');
   if (!inp) return;
-  const g = {{ g|tojson }};
+  const g = {{ ng|tojson }};
   let t = null, last = '', items = [], idx = -1;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const close = () => { box.style.display = 'none'; idx = -1; };
@@ -108,7 +108,7 @@
     if (box.style.display !== 'block') return;
     if (e.key === 'ArrowDown') { idx = Math.min(idx + 1, items.length - 1); draw(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
-    else if (e.key === 'Enter' && idx >= 0) { location.href = items[idx].url; e.preventDefault(); }
+    else if (e.key === 'Enter' && (idx >= 0 || items.length === 1)) { location.href = items[Math.max(idx, 0)].url; e.preventDefault(); }
     else if (e.key === 'Escape') close();
   });
   inp.addEventListener('blur', () => setTimeout(close, 180));
