@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>نتائج البحث: {{ q }}</h1><div class="sub">{{ res|length }} نتيجة في {{ cur_g_name }}</div></div></div>
+<div class="card"><div class="card-body">
+{% if res %}<table class="tbl">
+<tr><th style="width:140px">النوع</th><th>النتيجة</th><th>تفاصيل</th></tr>
+{% for r in res %}<tr><td><span class="badge badge-soft">{{ r.kind }}</span></td><td><a href="{{ r.url }}" class="fw-bold">{{ r.title }}</a></td><td class="small text-muted">{{ r.sub }}</td></tr>{% endfor %}
+</table>
+{% else %}<div class="empty">ما لقيناش شي. جرّب رقم الفاتورة (B44 أو رقمها في المنظومة)، أو جزء من اسم الصنف أو الكود، أو اسم المورد أو الزبون.</div>{% endif %}
+</div></div>
+{% endblock %}

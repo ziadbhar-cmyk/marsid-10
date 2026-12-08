@@ -15,7 +15,7 @@ import json
 from collections import OrderedDict, defaultdict
 from datetime import date, timedelta
 
-from sqlalchemy import case, func, select
+from sqlalchemy import or_, case, func, select
 
 from .datasets import CUSTOMER_WORDS, SUPPLIER_WORDS
 from .db import Fact, Project, get_setting, set_setting
@@ -446,6 +446,90 @@ def stock_low(sc, threshold=3, limit=300):
     return rep("stock_low", "أصناف تحت الحد الأدنى",
                [col("#", "int"), col("الصنف", "text"), col("المنظومة", "text"), col("المخزن", "text"), col("الرصيد", "int")],
                rows, sc, subtitle=f"{as_of_text(sc)} · الرصيد {threshold} أو أقل (السالب يعني خطأ في الحركة)")
+
+
+def _item_sales(sc, since=None):
+    """Customer sales per item across the scope (internal transfers excluded): {item: [qty, amount, cost, last_date]}."""
+    q = sc.base([Fact.item, func.sum(Fact.qty), func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0)), func.max(Fact.date)],
+                "sales", dated=False).group_by(Fact.item)
+    if since:
+        q = q.where(Fact.date >= since)
+    return {it: [float(a or 0), float(b or 0), float(c or 0), d] for it, a, b, c, d in sc.rows(q)}
+
+
+def _item_stock(sc):
+    """Current stock per item across all units: {item: [qty, value]}."""
+    out = defaultdict(lambda: [0.0, 0.0])
+    for pid, wh, it, q_, v in stock_rows(sc, today()):
+        out[it][0] += q_
+        out[it][1] += v
+    return out
+
+
+def stock_dead(sc, min_days=60, limit=1000):
+    """Slow and dead stock: items with stock on hand, how long since they last sold, and the money tied up."""
+    stock = _item_stock(sc)
+    last_sale = {it: v[3] for it, v in _item_sales(sc).items()}
+    sold90 = _item_sales(sc, today() - timedelta(days=90))
+    last_in = {}
+    for it, d in sc.rows(sc.base([Fact.item, func.max(Fact.date)], "purchases", dated=False).group_by(Fact.item)):
+        last_in[it] = d
+    rows = []
+    for it, (q_, v) in stock.items():
+        if q_ <= 0:
+            continue
+        ls = last_sale.get(it)
+        ref = ls or last_in.get(it)
+        days = (today() - ref).days if ref else None
+        if days is not None and days < min_days:
+            continue
+        rows.append([it, q_, v, ls, last_in.get(it), days, sold90.get(it, [0])[0]])
+    rows.sort(key=lambda r: -r[2])
+    tot_v = sum(r[2] for r in rows)
+    all_v = sum(v for q_, v in stock.values() if q_ > 0)
+    buckets = defaultdict(float)
+    for r in rows:
+        d = r[5]
+        b = "ما تباع أبداً" if r[3] is None else ("أكثر من سنة" if d > 365 else "6 – 12 شهر" if d > 180 else "3 – 6 شهور" if d > 90 else "2 – 3 شهور")
+        buckets[b] += r[2]
+    order = ["ما تباع أبداً", "أكثر من سنة", "6 – 12 شهر", "3 – 6 شهور", "2 – 3 شهور"]
+    out = [[i, r[0], r[1], r[2], r[3], r[4], r[5], r[6]] for i, r in enumerate(rows[:limit], 1)]
+    return rep("stock_dead", "الأصناف الراكدة",
+               [col("#", "int"), col("الصنف", "text"), col("الرصيد", "int"), col("القيمة المحبوسة"), col("آخر بيع", "date"),
+                col("آخر شراء", "date"), col("أيام بدون بيع", "int"), col("مباع آخر 90 يوم", "int")],
+               out, sc, ["", f"{len(rows)} صنف", sum(r[1] for r in rows), tot_v, None, None, None, None],
+               chart={"type": "hbar", "labels": [b for b in order if buckets.get(b)], "series": [{"name": "القيمة", "values": [buckets[b] for b in order if buckets.get(b)]}]},
+               subtitle=f"كما في {today().strftime('%d/%m/%Y')} · أصناف عندها رصيد وما تباعتش من {min_days} يوم أو أكثر",
+               notes=[f"قيمة الراكد {tot_v:,.0f} من مخزون قيمته {all_v:,.0f} ({(pct(tot_v, all_v) or 0):.1%}).",
+                      "أيام بدون بيع تنحسب من آخر بيع لزبون؛ الصنف اللي ما تباعش أبداً تنحسب من آخر شراء. التحويل للمحل مش بيع."])
+
+
+def stock_reorder(sc, window=90, lead_days=90, cover_days=60, limit=600):
+    """What to order next: sales speed over the last `window` days against stock on hand."""
+    stock = _item_stock(sc)
+    sold = _item_sales(sc, today() - timedelta(days=window))
+    rows = []
+    for it, (sq, sa, scost, last) in sold.items():
+        if sq <= 0:
+            continue
+        per_day = sq / window
+        q_, v = stock.get(it, [0.0, 0.0])
+        cover = q_ / per_day if per_day else None
+        need = max(0.0, per_day * (lead_days + cover_days) - max(q_, 0))
+        unit_cost = (v / q_) if q_ > 0 else (scost / sq if sq else 0)
+        if cover is not None and cover >= lead_days + cover_days:
+            continue
+        rows.append([it, sq, per_day * 30, q_, cover, need, need * unit_cost, last])
+    rows.sort(key=lambda r: (r[4] if r[4] is not None else 0))
+    out = [[i] + r for i, r in enumerate(rows[:limit], 1)]
+    urgent = sum(1 for r in rows if r[4] is not None and r[4] < lead_days)
+    return rep("stock_reorder", "اقتراح الطلبية الجاية",
+               [col("#", "int"), col("الصنف", "text"), col(f"مباع آخر {window} يوم", "int"), col("البيع في الشهر", "int"),
+                col("الرصيد الحالي", "int"), col("يكفي (يوم)", "int"), col("الكمية المقترحة", "int"), col("تكلفتها التقريبية"), col("آخر بيع", "date")],
+               out, sc, ["", f"{len(rows)} صنف", None, None, None, None, sum(r[5] for r in rows), sum(r[6] for r in rows), None],
+               subtitle=f"سرعة البيع من آخر {window} يوم · مدة وصول الطلبية {lead_days} يوم + مخزون أمان {cover_days} يوم",
+               notes=[f"{urgent} صنف رصيده ما يكفيش لين توصل طلبية جديدة ({lead_days} يوم). مرتبة من الأقرب للنفاد.",
+                      "الكمية المقترحة = سرعة البيع × (مدة الوصول + مخزون الأمان) − الرصيد الحالي في المحل والمخزن مع بعض."])
 
 
 def stock_movement(sc, limit=1500):
@@ -957,6 +1041,93 @@ def internal_monthly(sc, gran=None):
                chart={"type": "bar", "labels": labels, "series": [{"name": "بضاعة مصروفة", "values": s1}, {"name": "مبالغ مستلمة", "values": s2}]})
 
 
+# ================================================================== INTERNAL CONTROL
+
+
+def control_checks(sc, big_adjustment=50000):
+    """Things an auditor would want flagged. Returns [(level, title, detail, link_report, count, amount)]."""
+    out = []
+    # 1) sales below cost (to customers)
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.item, Fact.qty, Fact.amount, Fact.amount2], "sales")
+         .where(Fact.amount2.isnot(None), Fact.amount < Fact.amount2 - 0.5, Fact.qty > 0))
+    below = sc.rows(q)
+    if below:
+        loss = sum(float(c or 0) - float(a or 0) for *_, a, c in below)
+        out.append(("high", "بيع تحت التكلفة", f"{len(below)} سطر بيع بخسارة {loss:,.0f} في الفترة", "control_below_cost", len(below), loss))
+    # 2) sales lines with no cost
+    q = sc.base([func.count(Fact.id), func.sum(Fact.amount)], "sales").where(or_(Fact.amount2.is_(None), Fact.amount2 == 0), Fact.qty > 0)
+    n0, a0 = sc.rows(q)[0]
+    if n0:
+        out.append(("mid", "أصناف تباعت بدون تكلفة", f"{n0} سطر بقيمة {float(a0 or 0):,.0f} — الربح فيها مبالغ فيه", "control_no_cost", n0, float(a0 or 0)))
+    # 3) negative stock
+    neg = [r for r in stock_rows(sc, today()) if r[3] < 0]
+    if neg:
+        out.append(("high", "مخزون بالسالب", f"{len(neg)} صنف رصيده بالسالب — حركة ناقصة أو غلط في الإدخال", "control_negative", len(neg), 0))
+    # 4) big adjustment receipts
+    q = sc.base([func.count(Fact.id), func.sum(Fact.amount + func.coalesce(Fact.amount2, 0))], "adjustments").where(
+        (Fact.amount + func.coalesce(Fact.amount2, 0)) >= big_adjustment)
+    na, aa = sc.rows(q)[0]
+    if na:
+        out.append(("mid", "إيصالات تعديل كبيرة", f"{na} إيصال فوق {big_adjustment:,.0f} بإجمالي {float(aa or 0):,.0f}", "control_big_adj", na, float(aa or 0)))
+    # 5) current account between units does not agree
+    if sc.internal and len(sc.pids) > 1:
+        r = internal_account(sc)
+        bal = [x[7] for x in r["rows"]]
+        if len(bal) >= 2 and abs(sum(bal)) > 1:
+            out.append(("high", "فرق في الحساب الجاري بين الوحدات", f"الحسابين ما يتطابقوش: الفرق {abs(sum(bal)):,.0f}", "internal_account", 1, abs(sum(bal))))
+    # 6) closed accounts with something left
+    closed = [(p, v) for kind in ("c", "s") for p, v in bal_list(sc, kind) if "مقفل" in (p or "") and abs(v) > 0.5]
+    if closed:
+        out.append(("low", "حسابات مقفلة فيها بواقي", "، ".join(f"{p} ({v:,.0f})" for p, v in closed[:5]), "payables", len(closed), sum(abs(v) for _, v in closed)))
+    return out
+
+
+def controls(sc):
+    rows = [[{"high": "عالي", "mid": "متوسط", "low": "منخفض"}[lv], t, d, n, a] for lv, t, d, _k, n, a in control_checks(sc)]
+    return rep("controls", "ملخص الرقابة الداخلية",
+               [col("الأهمية", "text"), col("البند", "text"), col("التفاصيل", "text"), col("العدد", "int"), col("المبلغ")], rows, sc,
+               subtitle=sc.period_text, notes=["كل بند له تقرير تفصيلي في نفس القسم."] if rows else ["ما فيش ملاحظات في الفترة هذي."])
+
+
+def control_below_cost(sc, limit=1500):
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.item, Fact.qty, Fact.amount, Fact.amount2], "sales")
+         .where(Fact.amount2.isnot(None), Fact.amount < Fact.amount2 - 0.5, Fact.qty > 0).order_by(Fact.date.desc()))
+    data = sc.rows(q)
+    rows = [[doc, d, p or "", it, float(q_ or 0), float(a or 0), float(c or 0), float(a or 0) - float(c or 0)] for doc, d, p, it, q_, a, c in data[:limit]]
+    return rep("control_below_cost", "مبيعات تحت التكلفة",
+               [col("الفاتورة", "text"), col("التاريخ", "date"), col("الزبون", "text"), col("الصنف", "text"), col("الكمية", "int"),
+                col("قيمة البيع"), col("التكلفة"), col("الخسارة")], rows, sc,
+               ["المجموع", f"{len(data)} سطر", "", "", None, sum(r[5] for r in rows), sum(r[6] for r in rows), sum(r[7] for r in rows)])
+
+
+def control_no_cost(sc, limit=1500):
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.item, Fact.qty, Fact.amount], "sales")
+         .where(or_(Fact.amount2.is_(None), Fact.amount2 == 0), Fact.qty > 0).order_by(Fact.date.desc()))
+    data = sc.rows(q)
+    rows = [[doc, d, p or "", it, float(q_ or 0), float(a or 0)] for doc, d, p, it, q_, a in data[:limit]]
+    return rep("control_no_cost", "مبيعات بدون تكلفة",
+               [col("الفاتورة", "text"), col("التاريخ", "date"), col("الزبون", "text"), col("الصنف", "text"), col("الكمية", "int"), col("قيمة البيع")],
+               rows, sc, ["المجموع", f"{len(data)} سطر", "", "", None, sum(r[5] for r in rows)],
+               notes=["غالباً الصنف ما عندهش متوسط تكلفة في المنظومة وقت البيع."])
+
+
+def control_negative(sc):
+    data = sorted([r for r in stock_rows(sc, today()) if r[3] < 0], key=lambda r: r[3])
+    rows = [[i, it, sc.unit.get(pid, ""), wh or "—", q_] for i, (pid, wh, it, q_, v) in enumerate(data, 1)]
+    return rep("control_negative", "أصناف رصيدها بالسالب",
+               [col("#", "int"), col("الصنف", "text"), col("المنظومة", "text"), col("المخزن", "text"), col("الرصيد", "int")], rows, sc,
+               subtitle=as_of_text(sc))
+
+
+def control_big_adj(sc, big=50000):
+    q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.item, Fact.amount, func.coalesce(Fact.amount2, 0)], "adjustments")
+         .where((Fact.amount + func.coalesce(Fact.amount2, 0)) >= big).order_by(Fact.date.desc()))
+    rows = [[doc, d, p or "", it or "", float(dr or 0), float(cr or 0)] for doc, d, p, it, dr, cr in sc.rows(q)]
+    return rep("control_big_adj", f"إيصالات تعديل فوق {big:,.0f}",
+               [col("رقم الإيصال", "text"), col("التاريخ", "date"), col("الطرف", "text"), col("البيان", "text"), col("مدين"), col("دائن")], rows, sc,
+               ["المجموع", f"{len(rows)} إيصال", "", "", sum(r[4] for r in rows), sum(r[5] for r in rows)])
+
+
 # ================================================================== ADJUSTMENTS
 
 
@@ -1426,6 +1597,76 @@ def summary(sc):
             "chart": sp["chart"]}
 
 
+def _recent_checks(sc, t, days=90):
+    import copy
+    s2 = copy.copy(sc)
+    s2.start, s2.end, s2._fa, s2._cache = t - timedelta(days=days), t, None, {}
+    return control_checks(s2)
+
+
+def dashboard(sc):
+    """Everything the home page shows for one scope (group or unit)."""
+    t = today()
+    def sales_between(a, b):
+        q = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0)), func.count(func.distinct(Fact.doc))],
+                    "sales", start=a, end=b)
+        x, c, n = sc.rows(q)[0]
+        return float(x or 0), float(c or 0), int(n or 0)
+    today_s, today_c, today_n = sales_between(t, t)
+    lastw, _, _ = sales_between(t - timedelta(days=7), t - timedelta(days=7))
+    m0 = t.replace(day=1)
+    mtd, mtd_c, mtd_n = sales_between(m0, t)
+    pm_end = m0 - timedelta(days=1)
+    pm0 = pm_end.replace(day=1)
+    pm_same, _, _ = sales_between(pm0, min(pm_end, pm0.replace(day=min(t.day, pm_end.day))))
+    q = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash", start=date(1900, 1, 1), end=t)
+    i, o = sc.rows(q)[0]
+    q = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash", start=t, end=t)
+    ti, to = sc.rows(q)[0]
+    cbal = bal_list(sc, "c")
+    sup = bal_list(sc, "s")
+    stock = defaultdict(float)
+    for pid, wh, it, q_, v in stock_rows(sc, t):
+        stock[pid] += v
+    per, tot = _aging(sc)
+    # last 6 months
+    months = []
+    y, m = t.year, t.month
+    for _ in range(6):
+        months.append((y, m))
+        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    months.reverse()
+    MN = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+    chart = []
+    for y, m in months:
+        a = date(y, m, 1)
+        b = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1))
+        x, c, n = sales_between(a, min(b, t))
+        chart.append({"m": MN[m - 1], "sales": x, "profit": x - c})
+    top_sup = max(sup, key=lambda kv: kv[1]) if sup else None
+    # latest purchase invoices with sell-through
+    q = (sc.base([Fact.doc, func.min(Fact.date), func.max(Fact.party)], "purchases", dated=False)
+         .where(func.coalesce(Fact.channel, "") != PEXP).group_by(Fact.doc).order_by(func.min(Fact.date).desc()).limit(5))
+    invs = []
+    for doc, d, party in sc.rows(q):
+        r = invoice_tracking(sc, doc)
+        tq, ts = (r["total"][2], r["total"][5]) if r.get("total") else (0, 0)
+        lines = sc.rows(sc.base([func.sum(func.coalesce(Fact.fx, Fact.amount)), func.max(Fact.currency), func.sum(Fact.amount)], "purchases", dated=False)
+                        .where(Fact.doc == doc, func.coalesce(Fact.channel, "") != PEXP))[0]
+        ex = sc.rows(sc.base([func.sum(Fact.amount)], "purchases", dated=False).where(Fact.doc == doc, func.coalesce(Fact.channel, "") == PEXP))[0][0]
+        invs.append({"doc": doc, "date": d, "party": party or "", "fx": float(lines[0] or 0), "cur": (lines[1] or "").strip(),
+                     "lyd": float(lines[2] or 0) + float(ex or 0), "sold": pct(ts, tq) or 0, "dead": sum(1 for x in r["rows"] if not x[5] and not x[4])})
+    return {
+        "today": today_s, "today_n": today_n, "vs_week": pct(today_s - lastw, lastw) if lastw else None,
+        "mtd": mtd, "mtd_profit": mtd - mtd_c, "mtd_n": mtd_n, "vs_pm": pct(mtd - pm_same, pm_same) if pm_same else None,
+        "cash": float(i or 0) - float(o or 0), "cash_in": float(ti or 0), "cash_out": float(to or 0),
+        "rec": sum(v for _, v in cbal if v > 0), "rec_old": tot[-1] if tot else 0,
+        "sup": sum(v for _, v in sup), "top_sup": top_sup,
+        "stock": sum(stock.values()), "stock_units": [(sc.unit.get(p, ""), v) for p, v in stock.items()],
+        "chart": chart, "alerts": _recent_checks(sc, t), "invoices": invs,
+    }
+
+
 # ================================================================== catalogue
 
 MODULES = OrderedDict([
@@ -1442,6 +1683,8 @@ MODULES = OrderedDict([
         ("stock_units", "الأرصدة حسب الوحدة", lambda sc: stock_units(sc)),
         ("stock_items", "أرصدة الأصناف", lambda sc: stock_items(sc)),
         ("stock_low", "أصناف تحت الحد", lambda sc: stock_low(sc)),
+        ("stock_dead", "الأصناف الراكدة", lambda sc: stock_dead(sc)),
+        ("stock_reorder", "اقتراح الطلبية الجاية", lambda sc: stock_reorder(sc)),
         ("stock_movement", "حركة المخزون (أول وآخر المدة)", lambda sc: stock_movement(sc)),
     ]}),
     ("purchases", {"title": "المشتريات", "group": "op", "reports": [
@@ -1470,6 +1713,13 @@ MODULES = OrderedDict([
         ("internal_account", "الحساب الجاري (مخزن ↔ محل)", lambda sc: internal_account(sc)),
         ("internal_period", "الحركة حسب الفترة", lambda sc: internal_monthly(sc)),
     ]}),
+    ("controls", {"title": "الرقابة الداخلية", "group": "op", "reports": [
+        ("controls", "ملخص الرقابة", lambda sc: controls(sc)),
+        ("control_below_cost", "بيع تحت التكلفة", lambda sc: control_below_cost(sc)),
+        ("control_no_cost", "بيع بدون تكلفة", lambda sc: control_no_cost(sc)),
+        ("control_negative", "مخزون بالسالب", lambda sc: control_negative(sc)),
+        ("control_big_adj", "إيصالات تعديل كبيرة", lambda sc: control_big_adj(sc)),
+    ]}),
     ("adjustments", {"title": "إيصالات التعديل", "group": "op", "reports": [
         ("adjustments", "إيصالات التعديل", lambda sc: adjustments(sc)),
         ("adjustments_parties", "حسب الطرف", lambda sc: adjustments_parties(sc)),
@@ -1495,7 +1745,7 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "internal", "adjustments", "expenses"]
 
 
-FULL_SKIP = {"invoice_track", "sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"control_below_cost", "control_no_cost", "control_big_adj", "stock_reorder", "invoice_track", "sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 

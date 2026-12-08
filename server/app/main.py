@@ -17,7 +17,7 @@ from fastapi.responses import (HTMLResponse, JSONResponse, PlainTextResponse, Re
                                Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import config as C
@@ -108,10 +108,29 @@ def user(request: Request):
     return request.session["user"]
 
 
+def _nav_scope(request, db):
+    """The company the person is looking at: chosen in the side menu, remembered in a cookie."""
+    groups = R.load_groups(db)
+    g = request.query_params.get("g") or request.cookies.get("scope") or ""
+    names = {x["id"]: x.get("name", "") for x in groups}
+    if g.startswith("p") and g[1:].isdigit():
+        p = db.get(Project, int(g[1:]))
+        if p:
+            return g, p.name, groups
+    if g in names:
+        return g, names[g], groups
+    if groups:
+        return groups[0]["id"], groups[0].get("name", ""), groups
+    p = db.query(Project).order_by(Project.id).first()
+    return (f"p{p.id}", p.name, groups) if p else ("", "", groups)
+
+
 def render(request, name, **ctx):
     db = ctx.pop("_db", None)
     if db is not None and "nav_projects" not in ctx:
         ctx["nav_projects"] = db.query(Project).order_by(Project.id).all()
+    if db is not None:
+        ctx["cur_g"], ctx["cur_g_name"], ctx["nav_groups"] = _nav_scope(request, db)
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -216,10 +235,81 @@ def home(request: Request, db=Depends(get_db), u=Depends(user)):
     projects = db.query(Project).order_by(Project.id).all()
     if not projects:
         return RedirectResponse("/projects/new", status_code=303)
+    g, gname, _groups = _nav_scope(request, db)
+    ck = ("home", g, ING.DATA_VERSION["v"], str(today()))
+    hit = CACHE.get(ck)
+    if hit:
+        dash = json.loads(hit[0])
+    else:
+        sc = _scope(db, g, "", "", "month")
+        dash = R.dashboard(sc) if sc else None
+        if dash:
+            CACHE.put(ck, json.dumps(dash, default=str, ensure_ascii=False), "application/json")
+            dash = json.loads(json.dumps(dash, default=str))
     ov = overview(db, projects)
-    logs = db.query(SyncLog).order_by(SyncLog.id.desc()).limit(12).all()
-    names = {p.id: p.name for p in projects}
-    return render(request, "home.html", _db=db, ov=ov, logs=logs, names=names)
+    return render(request, "home.html", _db=db, ov=ov, dash=dash, g=g, gname=gname,
+                  now=datetime.now(ZoneInfo(C.TIMEZONE)) if hasattr(C, "TIMEZONE") else datetime.now())
+
+
+@app.get("/scope")
+def set_scope(g: str = "", next: str = "/", db=Depends(get_db), u=Depends(user)):
+    nxt = next if next.startswith("/") and not next.startswith("//") else "/"
+    if nxt.startswith("/reports") or nxt.startswith("/search"):
+        nxt = "/" if nxt.startswith("/search") else f"{nxt}?g={quote(g)}"
+    r = RedirectResponse(nxt, status_code=303)
+    r.set_cookie("scope", g, max_age=3600 * 24 * 365, httponly=True, samesite="lax")
+    return r
+
+
+def _search(db, g, q, limit=30):
+    """One search over invoices, vouchers, items and people of the chosen company."""
+    q = (q or "").strip()
+    sc = _scope(db, g, "", "", "month")
+    if not sc or len(q) < 2:
+        return []
+    like = f"%{q}%"
+    out = []
+    names = {"purchases": "فاتورة شراء", "sales": "فاتورة بيع", "adjustments": "إيصال تعديل", "cash": "إذن"}
+    rows = db.execute(select(Fact.dataset, Fact.doc, func.min(Fact.date), func.max(Fact.party))
+                      .where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(list(names)),
+                             or_(Fact.doc.ilike(like), Fact.extra.ilike(f'%"رقم الفاتورة في المنظومة": "{q}%')))
+                      .group_by(Fact.dataset, Fact.doc).order_by(func.min(Fact.date).desc()).limit(8)).all()
+    for ds, doc, d, party in rows:
+        url = f"/reports/voucher?g={quote(g)}&doc={quote(doc)}" if ds == "cash" else f"/reports/doc?g={quote(g)}&doc={quote(doc)}&ds={ds}"
+        out.append({"kind": names[ds], "title": doc, "sub": " · ".join(x for x in [party or "", d.strftime("%d/%m/%Y") if d else ""] if x), "url": url})
+    rows = db.execute(select(Fact.item, func.max(Fact.code)).where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(["stock", "sales", "purchases"]),
+                                                                   or_(Fact.item.ilike(like), Fact.code == q), Fact.item != "")
+                      .group_by(Fact.item).order_by(func.count(Fact.id).desc()).limit(10)).all()
+    for item, code in rows:
+        if item.startswith("مصاريف:"):
+            continue
+        out.append({"kind": "صنف", "title": item, "sub": f"كود {code}" if code else "", "url": f"/reports/item?g={quote(g)}&item={quote(item)}"})
+    rows = db.execute(select(Fact.party, func.max(Fact.channel)).where(Fact.project_id.in_(sc.pids), Fact.dataset == "balances", Fact.party.ilike(like))
+                      .group_by(Fact.party).limit(6)).all()
+    seen = set()
+    for party, ch in rows:
+        seen.add(party)
+        out.append({"kind": ch or "حساب", "title": party, "sub": "كشف حساب", "url": f"/reports/statement?g={quote(g)}&party={quote(party)}"})
+    rows = db.execute(select(Fact.party).where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(["sales", "purchases"]), Fact.party.ilike(like), Fact.party != "")
+                      .group_by(Fact.party).order_by(func.count(Fact.id).desc()).limit(6)).all()
+    for (party,) in rows:
+        if party not in seen:
+            out.append({"kind": "زبون / مورد", "title": party, "sub": "كشف حساب", "url": f"/reports/statement?g={quote(g)}&party={quote(party)}"})
+    return out[:limit]
+
+
+@app.get("/search.json")
+def search_json(g: str = "", q: str = "", db=Depends(get_db), u=Depends(user)):
+    return JSONResponse(_search(db, g, q, 14))
+
+
+@app.get("/search", response_class=HTMLResponse)
+def search_page(request: Request, g: str = "", q: str = "", db=Depends(get_db), u=Depends(user)):
+    g = g or _nav_scope(request, db)[0]
+    res = _search(db, g, q, 60)
+    if len(res) == 1:
+        return RedirectResponse(res[0]["url"], status_code=303)
+    return render(request, "search.html", _db=db, res=res, q=q)
 
 
 # ------------------------------------------------------------------ project wizard
@@ -966,6 +1056,9 @@ def report_item(request: Request, g: str = "", item: str = "", start: str = "", 
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
 
 
+_TRACK = {}
+
+
 @app.get("/reports/doc", response_class=HTMLResponse)
 def report_doc(request: Request, g: str = "", doc: str = "", ds: str = "", db=Depends(get_db), u=Depends(user)):
     sc = _scope(db, g, "", "", "month")
@@ -974,7 +1067,16 @@ def report_doc(request: Request, g: str = "", doc: str = "", ds: str = "", db=De
         raise HTTPException(404, "المستند غير موجود")
     if d["ds"] == "cash":
         return RedirectResponse(f"/reports/voucher?g={sc.group['id']}&doc={quote(doc)}", status_code=303)
-    return render(request, "doc_view.html", _db=db, sc=sc, d=d)
+    track = None
+    if d["ds"] == "purchases":
+        key = (sc.group["id"], doc, ING.DATA_VERSION["v"], str(R.today()))
+        track = _TRACK.get(key)
+        if track is None:
+            track = R.invoice_tracking(sc, doc)
+            if len(_TRACK) > 200:
+                _TRACK.clear()
+            _TRACK[key] = track
+    return render(request, "doc_view.html", _db=db, sc=sc, d=d, track=track)
 
 
 @app.get("/reports/statement", response_class=HTMLResponse)

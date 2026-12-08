@@ -2,36 +2,112 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E2A28">
 <title>{% block title %}{{ APP_NAME }}{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="/static/vendor/cairo.css" rel="stylesheet">
 <link href="/static/vendor/bootstrap.rtl.min.css" rel="stylesheet">
 <link href="/static/vendor/icons/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/static/style.css" rel="stylesheet">
+<link href="/static/style.css?v=2" rel="stylesheet">
 <script src="/static/vendor/chart.umd.min.js"></script>
 </head>
 <body>
+{% set g = cur_g or '' %}
+{% set path = request.url.path %}
+{% set mod = request.query_params.get('module', '') %}
+{% set rpt = request.query_params.get('report', '') %}
 <div class="layout">
-  <aside class="side">
-    <div class="logo"><i class="bi bi-broadcast"></i> {{ APP_NAME }}</div>
-    <a href="/" class="{% if request.url.path == '/' %}active{% endif %}"><i class="bi bi-grid-1x2"></i> اللوحة الموحدة</a>
-    <a href="/reports" class="{% if request.url.path.startswith('/reports') %}active{% endif %}"><i class="bi bi-file-earmark-bar-graph"></i> التقارير والتصدير</a>
-    <div class="sec">المشاريع</div>
+  <aside class="side" id="side">
+    <div class="logo"><span class="logo-mark"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0E2A28" stroke-width="2.6" stroke-linecap="round"><path d="M4 18 9 12l4 3 7-9"/></svg></span> {{ APP_NAME }}</div>
+
+    <form method="get" action="/scope" class="scope">
+      <label for="scope-sel">الشركة</label>
+      <select id="scope-sel" name="g" onchange="this.form.submit()">
+        {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == g }}>{{ grp.name }}</option>{% endfor %}
+        {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == g }}>{{ np.name }}</option>{% endfor %}
+      </select>
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+    </form>
+
+    <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
+    <a href="/reports/view?g={{ g }}&module=sales" class="{{ 'active' if mod == 'sales' }}"><i class="bi bi-graph-up"></i> المبيعات</a>
+    <a href="/reports/view?g={{ g }}&module=purchases" class="{{ 'active' if mod == 'purchases' or rpt == 'invoice_track' or path == '/reports/doc' }}"><i class="bi bi-receipt"></i> المشتريات والفواتير</a>
+    <a href="/reports/view?g={{ g }}&module=stock" class="{{ 'active' if mod == 'stock' or path == '/reports/item' }}"><i class="bi bi-box-seam"></i> المخزون والأصناف</a>
+    <a href="/reports/view?g={{ g }}&module=receivables" class="{{ 'active' if mod in ('receivables', 'payables', 'internal', 'adjustments') or path == '/reports/statement' }}"><i class="bi bi-people"></i> الحسابات والكشوفات</a>
+    <a href="/reports/view?g={{ g }}&module=cash" class="{{ 'active' if mod in ('cash', 'expenses') }}"><i class="bi bi-safe"></i> الخزينة والإذونات</a>
+    <a href="/reports/view?g={{ g }}&module=income" class="{{ 'active' if mod in ('income', 'cashflow', 'balance') }}"><i class="bi bi-journal-text"></i> القوائم المالية</a>
+    <a href="/reports/view?g={{ g }}&module=controls" class="{{ 'active' if mod == 'controls' }}"><i class="bi bi-shield-check"></i> الرقابة الداخلية</a>
+    <a href="/reports?g={{ g }}" class="{{ 'active' if path == '/reports' }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
+
+    <div class="sec">المشاريع والبيانات</div>
     {% for np in nav_projects or [] %}
-      <a href="/projects/{{ np.id }}" class="{% if request.url.path.startswith('/projects/' ~ np.id) %}active{% endif %}">
-        <span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}
-      </a>
+      <a href="/projects/{{ np.id }}" class="{{ 'active' if path.startswith('/projects/' ~ np.id) }}">
+        <span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>
     {% endfor %}
     <a href="/projects/new"><i class="bi bi-plus-circle"></i> مشروع جديد</a>
     <div class="sec">النظام</div>
-    <a href="/settings" class="{% if request.url.path == '/settings' %}active{% endif %}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+    <a href="/settings" class="{{ 'active' if path == '/settings' }}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
     <a href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
   </aside>
-  <main class="main">
-    {% block content %}{% endblock %}
-  </main>
+  <div class="side-shade" id="shade" onclick="document.body.classList.remove('menu-open')"></div>
+
+  <div class="wrap">
+    <header class="topbar">
+      <button class="menu-btn" aria-label="القائمة" onclick="document.body.classList.toggle('menu-open')"><i class="bi bi-list"></i></button>
+      <form class="search" action="/search" method="get" role="search" autocomplete="off">
+        <label for="gq" class="visually-hidden">بحث</label>
+        <i class="bi bi-search" aria-hidden="true"></i>
+        <input id="gq" name="q" placeholder="ابحث عن فاتورة، صنف، مورد أو زبون…" value="{{ request.query_params.get('q', '') if path == '/search' else '' }}">
+        <input type="hidden" name="g" value="{{ g }}">
+        <div class="search-list" id="gq-list"></div>
+      </form>
+      <a class="scope-chip" href="/reports?g={{ g }}" title="الشركة المختارة"><i class="bi bi-building"></i> {{ cur_g_name }}</a>
+    </header>
+    <main class="main">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
 </div>
+
+<nav class="bottom-nav" aria-label="التنقل">
+  <a href="/" class="{{ 'on' if path == '/' }}"><i class="bi bi-house"></i>الرئيسية</a>
+  <a href="/reports/view?g={{ g }}&module=sales" class="{{ 'on' if mod == 'sales' }}"><i class="bi bi-graph-up"></i>المبيعات</a>
+  <a href="/reports/view?g={{ g }}&module=purchases" class="{{ 'on' if mod == 'purchases' }}"><i class="bi bi-receipt"></i>المشتريات</a>
+  <a href="/reports/view?g={{ g }}&module=stock" class="{{ 'on' if mod == 'stock' }}"><i class="bi bi-box-seam"></i>المخزون</a>
+  <a href="/reports/view?g={{ g }}&module=receivables" class="{{ 'on' if mod in ('receivables','payables') }}"><i class="bi bi-people"></i>الحسابات</a>
+</nav>
+
 <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+<script>
+(function(){
+  const inp = document.getElementById('gq'), box = document.getElementById('gq-list');
+  if (!inp) return;
+  const g = {{ g|tojson }};
+  let t = null, last = '', items = [], idx = -1;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const close = () => { box.style.display = 'none'; idx = -1; };
+  const draw = () => {
+    if (!items.length) { close(); return; }
+    box.innerHTML = items.map((r, i) => '<a href="' + esc(r.url) + '" class="' + (i === idx ? 'on' : '') + '"><span class="k">' + esc(r.kind) + '</span><span class="t">' + esc(r.title) + '</span><span class="s">' + esc(r.sub || '') + '</span></a>').join('');
+    box.style.display = 'block';
+  };
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => {
+    const q = inp.value.trim(); if (q === last) return; last = q;
+    if (q.length < 2) { items = []; close(); return; }
+    fetch('/search.json?g=' + encodeURIComponent(g) + '&q=' + encodeURIComponent(q)).then(r => r.json()).then(r => { if (inp.value.trim() === q) { items = r; idx = -1; draw(); } });
+  }, 200); });
+  inp.addEventListener('keydown', e => {
+    if (box.style.display !== 'block') return;
+    if (e.key === 'ArrowDown') { idx = Math.min(idx + 1, items.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter' && idx >= 0) { location.href = items[idx].url; e.preventDefault(); }
+    else if (e.key === 'Escape') close();
+  });
+  inp.addEventListener('blur', () => setTimeout(close, 180));
+})();
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>
