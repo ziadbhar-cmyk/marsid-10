@@ -685,6 +685,82 @@ def statement(sc, party):
     return r
 
 
+def invoice_tracking(sc, doc=None):
+    """What happened to the goods of one purchase invoice: issued to sister units, sold to customers, left in stock.
+    Every movement of the same item from the invoice date onwards is counted (items matched by name across units)."""
+    doc = doc or getattr(sc, "doc", "")
+    title = f"تتبع مبيعات فاتورة الشراء {doc}"
+    lines = sc.rows(select(Fact.project_id, Fact.date, Fact.item, Fact.code, Fact.qty, Fact.amount, Fact.party)
+                    .where(Fact.project_id.in_(sc.pids), Fact.dataset == "purchases", Fact.doc == doc,
+                           func.coalesce(Fact.channel, "") != PEXP))
+    if not lines:
+        return rep("invoice_track", title, [col("البند", "text")], [], sc,
+                   notes=["اختار فاتورة شراء: افتح الفاتورة واضغط تتبع مبيعات الفاتورة."])
+    inv_pid, d0, supplier = lines[0][0], min(l[1] for l in lines if l[1]), lines[0][6] or ""
+    bought = {}
+    for pid, d, item, code, q_, a, _ in lines:
+        b = bought.setdefault(item, {"code": code or "", "qty": 0.0, "cost": 0.0})
+        b["qty"] += float(q_ or 0)
+        b["cost"] += float(a or 0)
+    items = list(bought)
+    # sister units: every project that shares a report group with the invoice's unit
+    units = set(sc.pids)
+    for grp in load_groups(sc.db):
+        pids = [int(x) for x in grp.get("projects", [])]
+        if inv_pid in pids:
+            units |= set(pids)
+    internal = set(sc.internal)
+    for grp in load_groups(sc.db):
+        if inv_pid in [int(x) for x in grp.get("projects", [])]:
+            internal |= {n.strip() for n in grp.get("internal", []) if n.strip()}
+    issued, sold = defaultdict(float), defaultdict(lambda: [0.0, 0.0, 0.0, None])
+    q = (select(Fact.project_id, Fact.item, Fact.party, Fact.qty, Fact.amount, func.coalesce(Fact.amount2, 0), Fact.date)
+         .where(Fact.project_id.in_(units), Fact.dataset == "sales", Fact.item.in_(items), Fact.date >= d0))
+    for pid, item, party, q_, a, c, d in sc.rows(q):
+        if party in internal:
+            if pid == inv_pid:
+                issued[item] += float(q_ or 0)
+            continue
+        x = sold[item]
+        x[0] += float(q_ or 0); x[1] += float(a or 0); x[2] += float(c or 0)
+        x[3] = max(x[3], d) if x[3] else d
+    stock_inv, stock_other = defaultdict(float), defaultdict(float)
+    q = select(Fact.project_id, Fact.item, Fact.qty).where(Fact.project_id.in_(units), Fact.dataset == "stock", Fact.item.in_(items))
+    for pid, item, q_ in sc.rows(q):
+        (stock_inv if pid == inv_pid else stock_other)[item] += float(q_ or 0)
+    names = {pid: n for pid, n in sc.rows(select(Project.id, Project.name).where(Project.id.in_(units)))}
+    rows = []
+    for item in sorted(items, key=lambda i: -bought[i]["qty"]):
+        b = bought[item]
+        sq, sa, scost, last = sold[item]
+        unit_cost = b["cost"] / b["qty"] if b["qty"] else 0
+        rows.append([b["code"], item, b["qty"], unit_cost, issued[item], sq, sa, sa - scost, stock_inv[item], stock_other[item],
+                     pct(sq, b["qty"]), last])
+    T = lambda j: sum(r[j] or 0 for r in rows)
+    tq, ts = T(2), T(5)
+    rem_cost = sum((r[8] + r[9]) * r[3] for r in rows)
+    dead = [r[1] for r in rows if not r[5] and not r[4]]
+    done = [r[1] for r in rows if r[5] >= r[2] > 0]
+    other_units = " و".join(names.get(p, "") for p in sorted(units) if p != inv_pid) or "الوحدات الأخرى"
+    notes = [f"المورد: {supplier} · تاريخ الفاتورة: {d0.strftime('%d/%m/%Y')} · "
+             f"البيع محسوب من تاريخ الفاتورة لليوم في {names.get(inv_pid, '')} و{other_units}، والأصناف مربوطة بالاسم.",
+             f"الملخص: اشترينا {tq:,.0f} قطعة، صرفنا للمحل {T(4):,.0f}، وتباع للزبائن {ts:,.0f} ({pct(ts, tq) or 0:.1%}) "
+             f"بقيمة {T(6):,.0f} وربح {T(7):,.0f}. الباقي {T(8) + T(9):,.0f} قطعة بتكلفة تقريبية {rem_cost:,.0f}.",
+             "المباع والمصروف يشمل كل بيع للصنف بعد تاريخ الفاتورة، حتى لو من بضاعة أقدم أو أحدث منها؛ لذلك النسبة ممكن تتجاوز 100%."]
+    if dead:
+        notes.append(f"أصناف ما تحركتش بعد ({len(dead)}): " + "، ".join(dead[:25]) + (" …" if len(dead) > 25 else ""))
+    if done:
+        notes.append(f"أصناف تباعت كميتها كاملة ({len(done)}): " + "، ".join(done[:25]) + (" …" if len(done) > 25 else ""))
+    return rep("invoice_track", title,
+               [col("الكود", "text"), col("الصنف", "text"), col("الكمية المشتراة", "int"), col("تكلفة الوحدة", "rate"),
+                col("مصروف للمحل", "int"), col("مباع للزبائن", "int"), col("قيمة المبيعات"), col("الربح"),
+                col("باقي في المخزن", "int"), col("باقي في المحل", "int"), col("نسبة البيع", "pct"), col("آخر بيع", "date")],
+               rows, sc, ["", "المجموع", tq, None, T(4), ts, T(6), T(7), T(8), T(9), pct(ts, tq), None],
+               chart={"type": "hbar", "labels": [r[1][:40] for r in rows[:12]],
+                      "series": [{"name": "مشتراة", "values": [r[2] for r in rows[:12]]}, {"name": "مباعة", "values": [r[5] for r in rows[:12]]}]},
+               subtitle=f"{names.get(inv_pid, '')} · {supplier} · {d0.strftime('%d/%m/%Y')} حتى اليوم", notes=notes)
+
+
 def sales_invoices(sc, limit=3000):
     q = (sc.base([Fact.doc, func.min(Fact.date), func.max(Fact.party), func.count(Fact.id), func.sum(Fact.qty), func.sum(Fact.amount),
                   func.sum(func.coalesce(Fact.amount2, 0))], "sales").group_by(Fact.doc).order_by(func.min(Fact.date), Fact.doc))
@@ -1375,6 +1451,7 @@ MODULES = OrderedDict([
         ("purchases_currency", "حسب العملة", lambda sc: purchases_currency(sc)),
         ("purchases_invoices", "فواتير الشراء بالعملتين مع مصاريفها", lambda sc: purchases_invoices(sc)),
         ("purchases_expenses", "مصاريف فواتير الشراء", lambda sc: purchases_expenses(sc)),
+        ("invoice_track", "تتبع مبيعات فاتورة", lambda sc: invoice_tracking(sc)),
     ]}),
     ("cash", {"title": "الخزائن والمصارف", "group": "op", "reports": [
         ("vouchers_in", "إذونات القبض", lambda sc: vouchers(sc, "in")),
@@ -1418,7 +1495,7 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "internal", "adjustments", "expenses"]
 
 
-FULL_SKIP = {"sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"invoice_track", "sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 

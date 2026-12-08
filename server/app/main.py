@@ -749,7 +749,14 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "manual": []}
 
 
-def _scope(db, g, start, end, gran):
+def _scope(db, g, start, end, gran, doc=""):
+    sc = _scope0(db, g, start, end, gran)
+    if sc is not None:
+        sc.doc = doc or ""
+    return sc
+
+
+def _scope0(db, g, start, end, gran):
     if g and str(g).startswith("p"):
         grp = _project_group(db, g)
     else:
@@ -825,7 +832,7 @@ def report_view(request: Request, g: str = "", module: str = "", report: str = "
 
 
 def _report_view(request, g, module, report, start, end, gran, db):
-    sc = _scope(db, g, start, end, gran)
+    sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
     if not sc:
         return RedirectResponse("/reports", status_code=303)
     if report and report not in R.REPORTS:
@@ -835,9 +842,11 @@ def _report_view(request, g, module, report, start, end, gran, db):
     keep = {"g": sc.group["id"]}
     keep.update({"module": module} if module else {})
     keep.update({"report": report} if report else {})
-    qs = "&".join(f"{k}={v}" for k, v in keep.items()) + "&" + _qs(sc)
+    keep.update({"doc": sc.doc} if sc.doc else {})
+    qs = "&".join(f"{k}={quote(str(v))}" for k, v in keep.items()) + "&" + _qs(sc)
+    qs_nog = _qs(sc) + (f"&doc={quote(sc.doc)}" if sc.doc else "")
     return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
-                  qs=qs, qs_nog=_qs(sc))
+                  qs=qs, qs_nog=qs_nog)
 
 
 def _sections_from_request(sc, module, report, mods):
@@ -872,7 +881,7 @@ def _fname(sc, title, ext):
 @app.get("/reports/print", response_class=HTMLResponse)
 def report_print(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
                  gran: str = "month", cover: int = 0, charts: int = 1, db=Depends(get_db), u=Depends(user)):
-    sc = _scope(db, g, start, end, gran)
+    sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
     mods = request.query_params.getlist("m")
     full = not module and not report
     sc.max_cols = 14
@@ -888,7 +897,7 @@ def report_print(request: Request, g: str = "", module: str = "", report: str = 
 @app.get("/reports/export.pdf")
 def report_pdf(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
                gran: str = "month", cover: int = 0, charts: int = 1, db=Depends(get_db), u=Depends(user)):
-    sc = _scope(db, g, start, end, gran)
+    sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
     if not sc:
         raise HTTPException(404)
     ck, sig = CACHE.key_for(request, "pdf"), CACHE.sig_for(request, "pdf")
@@ -906,12 +915,12 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     if job and job["state"] == "error":
         CACHE.JOBS.pop(sig, None)
         return HTMLResponse(_wait_page(title, error=job["err"], url=str(request.url)))
-    gid = sc.group["id"]
+    gid, doc_q = sc.group["id"], sc.doc
 
     def build():
         db2 = SessionLocal()
         try:
-            sc2 = _scope(db2, gid, start, end, gran)
+            sc2 = _scope(db2, gid, start, end, gran, doc_q)
             sc2.max_cols = 14
             sections = _sections_from_request(sc2, module, report, mods)
             mr = 40 if full else 400
@@ -1005,7 +1014,7 @@ def report_voucher(request: Request, g: str = "", doc: str = "", pdf: int = 0, d
 @app.get("/reports/export.xlsx")
 def report_xlsx(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
                 gran: str = "month", db=Depends(get_db), u=Depends(user)):
-    sc = _scope(db, g, start, end, gran)
+    sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
     if not sc:
         raise HTTPException(404)
     ck = CACHE.key_for(request, "xlsx")
