@@ -22,7 +22,7 @@
   <div class="col-6 col-lg"><div class="kcard"><div class="l">مستحق للموردين</div><div class="v">{{ d.sup|money }}</div>
     <div class="s">{% if d.top_sup %}أكبرهم {{ d.top_sup[0] }}{% endif %}</div></div></div>
   <div class="col-6 col-lg"><div class="kcard dark"><div class="l">قيمة المخزون بالتكلفة</div><div class="v">{{ d.stock|money }}</div>
-    <div class="s">{% for u, v in d.stock_units %}{{ u.split('—')[-1].strip() }} {{ (v / 1000000)|round(2) }} م{{ ' · ' if not loop.last }}{% endfor %}</div></div></div>
+    <div class="s">{% for u, v in d.stock_units %}{{ u.split('—')[-1].strip() }} {% if v|abs >= 1000000 %}{{ (v / 1000000)|round(2) }} م{% else %}{{ fmt_money(v) }}{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div></div></div>
 </div>
 
 <div class="row g-3 mb-3">

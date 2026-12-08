@@ -2,12 +2,12 @@
 {% block content %}
 <div class="top">
   <div><h1>{{ heading }}</h1><div class="sub">{{ sc.name }} · {{ sc.period_text }} · {{ GRANS[sc.gran] }}</div></div>
-  <div class="d-flex gap-2 flex-wrap">
-    <form class="d-flex gap-1 align-items-center" method="get">
+  <div class="d-flex gap-2 flex-wrap rv-tools">
+    <form class="d-flex gap-1 align-items-center flex-wrap rv-form" method="get">
       {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-      <input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm" style="width:150px">
-      <input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm" style="width:150px">
-      <select name="gran" class="form-select form-select-sm" style="width:120px">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select>
+      <input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm rv-date">
+      <input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm rv-date">
+      <select name="gran" class="form-select form-select-sm rv-gran">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select>
       <button class="btn btn-sm btn-outline-secondary">عرض</button>
     </form>
     {% if not single %}<a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?{{ qs }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
@@ -22,7 +22,7 @@
   <a class="btn btn-sm btn-outline-secondary" href="/reports/export.pdf?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">PDF</a>{% endif %}</div></div>
   <div class="small text-muted mb-2">{{ r.subtitle }}</div>
   {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid #E2E6EA;border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
-  {% if r.chart and r.rows %}<div class="mb-3" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
+  {% if r.chart and r.rows %}<div class="mb-3 rv-chart" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% if r.rows %}
   <div class="scroll" style="max-height:620px"><table class="tbl">
     <thead style="position:sticky;top:0;background:#fff"><tr>{% for c in r.columns %}<th class="{{ 'num' if c.kind != 'text' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
