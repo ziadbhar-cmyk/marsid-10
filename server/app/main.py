@@ -208,6 +208,44 @@ def health():
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ install as an app (PWA)
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+def pwa_manifest():
+    from fastapi.responses import JSONResponse
+    return JSONResponse({
+        "name": "مرصد الأعمال", "short_name": "المرصد", "lang": "ar", "dir": "rtl",
+        "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
+        "background_color": "#0E2A28", "theme_color": "#0E2A28",
+        "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                  {"src": "/static/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    }, media_type="application/manifest+json")
+
+
+SW_JS = """
+const C='marsad-v1';
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['/static/style.css','/static/icons/icon-192.png'])))});
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',e=>{
+  const u=new URL(e.request.url);
+  if(e.request.method!=='GET'||u.origin!==location.origin) return;
+  if(u.pathname.startsWith('/static/')){
+    e.respondWith(caches.open(C).then(c=>c.match(e.request).then(r=>r||fetch(e.request).then(n=>{c.put(e.request,n.clone());return n;}))));
+    return;
+  }
+  if(e.request.mode==='navigate'){
+    e.respondWith(fetch(e.request).catch(()=>new Response('<html dir=rtl><body style="font-family:sans-serif;text-align:center;padding:60px">ما فيش انترنت — جرب مرة ثانية</body></html>',{headers:{'Content-Type':'text/html; charset=utf-8'}})));
+  }
+});
+"""
+
+
+@app.get("/sw.js", include_in_schema=False)
+def pwa_sw():
+    return Response(SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/cron/tick")
 def cron_tick(key: str = ""):
     if not C.CRON_KEY or not secrets.compare_digest(key, C.CRON_KEY):
