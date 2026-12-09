@@ -1819,3 +1819,70 @@ def amount_words(x):
     if dirham:
         out += (" و" if out else "") + f"{dirham} درهم"
     return out + " فقط لا غير"
+
+
+# ------------------------------------------------------------------ report picker (choose report, period, unit, then show)
+
+SECTIONS = OrderedDict([
+    ("sales", {"title": "المبيعات", "icon": "bi-graph-up", "modules": ["sales"]}),
+    ("purchases", {"title": "المشتريات والفواتير", "icon": "bi-receipt", "modules": ["purchases"]}),
+    ("stock", {"title": "المخزون والأصناف", "icon": "bi-box-seam", "modules": ["stock"]}),
+    ("accounts", {"title": "الحسابات والكشوفات", "icon": "bi-people", "modules": ["receivables", "payables", "internal", "adjustments"]}),
+    ("cash", {"title": "الخزينة والمصاريف", "icon": "bi-safe", "modules": ["cash", "expenses"]}),
+    ("fin", {"title": "القوائم المالية", "icon": "bi-journal-text", "modules": ["income", "cashflow", "balance"]}),
+    ("controls", {"title": "الرقابة الداخلية", "icon": "bi-shield-check", "modules": ["controls"]}),
+])
+MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
+
+# reports that show a position "as of" a date; the start date does not matter for them
+ASOF = {"stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
+        "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
+# reports that need a time breakdown (day / week / month)
+NEEDS_GRAN = {"sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
+PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
+
+REPORT_DESC = {
+    "sales_invoices": "كل فاتورة بيع: رقمها، تاريخها، الزبون والقيمة والربح",
+    "sales_items": "كم تباع من كل صنف، قيمته وربحه",
+    "sales_customers": "مبيعات كل زبون وربحه",
+    "sales_month": "المبيعات مجمعة حسب الفترة (يوم / أسبوع / شهر)",
+    "sales_week": "المبيعات أسبوع بأسبوع",
+    "sales_day": "المبيعات يوم بيوم",
+    "sales_returns": "مرتجعات المبيعات",
+    "stock_units": "قيمة المخزون في كل وحدة",
+    "stock_items": "رصيد كل صنف وقيمته بالتكلفة",
+    "stock_low": "الأصناف اللي قربت تخلص",
+    "stock_dead": "أصناف عندها رصيد وما تباعتش من 60 يوم أو أكثر",
+    "stock_reorder": "كم تطلب من كل صنف حسب سرعة البيع",
+    "stock_movement": "الوارد والصادر لكل صنف في الفترة",
+    "purchases_period": "المشتريات حسب الفترة",
+    "purchases_suppliers": "مشتريات كل مورد: بضاعة ومصاريف",
+    "purchases_items": "الأصناف المشتراة وكمياتها",
+    "purchases_currency": "المشتريات حسب العملة بالعملتين",
+    "purchases_invoices": "فواتير الشراء بالعملة والسعر والمصاريف",
+    "purchases_expenses": "مصاريف فواتير الشراء (شحن، جمارك…)",
+    "vouchers_in": "إذونات القبض", "vouchers_out": "إذونات الصرف", "transfers": "التحويلات بين الخزائن",
+    "cash_accounts": "رصيد كل خزينة ومصرف", "cash_period": "حركة الخزينة حسب الفترة", "employees": "حركة الموظفين",
+    "aging": "أعمار ديون الزبائن", "receivables": "أرصدة الزبائن", "collections": "التحصيلات من الزبائن",
+    "payables": "أرصدة الموردين بالعملتين", "internal_account": "الحساب الجاري بين المخزن والمحل",
+    "internal_period": "الحساب الجاري حسب الفترة", "adjustments": "إيصالات التعديل بالتفصيل",
+    "adjustments_parties": "إيصالات التعديل حسب الحساب", "income": "الإيرادات والتكاليف وصافي الربح",
+    "cashflow": "الداخل والخارج من الفلوس", "balance": "الأصول والخصوم وحقوق الملكية",
+    "expenses": "المصاريف حسب البند", "controls": "ملخص كل التنبيهات",
+    "control_below_cost": "فواتير تباعت تحت التكلفة", "control_no_cost": "أصناف تباعت بدون تكلفة",
+    "control_negative": "أصناف رصيدها بالسالب", "control_big_adj": "إيصالات تعديل كبيرة",
+}
+
+
+def picker(section):
+    sec = SECTIONS[section]
+    groups = []
+    for m in sec["modules"]:
+        meta = MODULES.get(m)
+        if not meta:
+            continue
+        reps = [{"key": k, "title": t, "desc": REPORT_DESC.get(k, ""), "asof": k in ASOF, "gran": k in NEEDS_GRAN}
+                for k, t, _f in meta["reports"] if k not in PICK_SKIP]
+        if reps:
+            groups.append({"module": m, "title": meta["title"], "reports": reps})
+    return {"key": section, "title": sec["title"], "icon": sec["icon"], "groups": groups}

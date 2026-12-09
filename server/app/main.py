@@ -977,6 +977,13 @@ def _report_view(request, g, module, report, start, end, gran, db):
     sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
     if not sc:
         return RedirectResponse("/reports", status_code=303)
+    # a section without a chosen report opens the options page first
+    if not report and request.query_params.get("all") != "1":
+        section = request.query_params.get("section") or R.MODULE_SECTION.get(module)
+        if section in R.SECTIONS:
+            t = today()
+            return render(request, "report_pick.html", _db=db, sc=sc, P=R.picker(section), today_s=str(t),
+                          sel=request.query_params.get("sel", ""), have_dates=bool(start or end))
     if report and report not in R.REPORTS:
         raise HTTPException(404)
     sections = R.build(sc, module=module or None, report=report or None)
@@ -987,8 +994,11 @@ def _report_view(request, g, module, report, start, end, gran, db):
     keep.update({"doc": sc.doc} if sc.doc else {})
     qs = "&".join(f"{k}={quote(str(v))}" for k, v in keep.items()) + "&" + _qs(sc)
     qs_nog = _qs(sc) + (f"&doc={quote(sc.doc)}" if sc.doc else "")
+    section = R.MODULE_SECTION.get(R.REPORTS[report][0]) if report else R.MODULE_SECTION.get(module)
+    sec_title = R.SECTIONS[section]["title"] if section else ""
     return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
-                  qs=qs, qs_nog=qs_nog)
+                  qs=qs, qs_nog=qs_nog, section=section, sec_title=sec_title,
+                  asof=report in R.ASOF, gran_on=report in R.NEEDS_GRAN, rdesc=R.REPORT_DESC.get(report, ""))
 
 
 def _sections_from_request(sc, module, report, mods):

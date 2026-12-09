@@ -119,3 +119,13 @@ body.menu-open .side-shade{display:block;position:fixed;inset:0;background:rgba(
 .kp .t{min-width:calc(50% - 6px);flex:1}
 .doc-head{grid-template-columns:1fr 1fr}
 }
+
+/* report header: what was chosen + change */
+.rv-crumb{font-size:13px;color:#5B6B78;margin-bottom:6px}.rv-crumb a{color:#0F5E59;font-weight:600;text-decoration:none}
+.rv-chosen{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.rv-chosen span{background:#EEF2F1;color:#1D2B36;border-radius:16px;padding:3px 11px;font-size:13px}
+.rv-chosen span i{color:#0F5E59}
+.rv-chosen .rv-change{background:#0F5E59;color:#fff;border-radius:16px;padding:3px 12px;font-size:13px;text-decoration:none}
+.rv-quick summary{list-style:none;cursor:pointer}.rv-quick summary::-webkit-details-marker{display:none}
+.rv-quick[open] summary{background:#EEF2F1}
+@media(max-width:900px){.rv-quick{width:100%}.rv-quick summary{width:100%}}

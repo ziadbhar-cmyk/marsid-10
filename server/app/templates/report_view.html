@@ -1,26 +1,35 @@
 {% extends "base.html" %}
 {% block content %}
+{% if section %}<nav class="rv-crumb"><a href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}"><i class="bi bi-chevron-right"></i> {{ sec_title }}</a>{% if keep.report %} <span>›</span> {{ heading }}{% endif %}</nav>{% endif %}
 <div class="top">
-  <div><h1>{{ heading }}</h1><div class="sub">{{ sc.name }} · {{ sc.period_text }} · {{ GRANS[sc.gran] }}</div></div>
-  <div class="d-flex gap-2 flex-wrap rv-tools">
-    <form class="d-flex gap-1 align-items-center flex-wrap rv-form" method="get">
+  <div><h1>{{ heading }}</h1>
+    {% if rdesc %}<div class="sub">{{ rdesc }}</div>{% endif %}
+    <div class="rv-chosen">
+      <span><i class="bi bi-building"></i> {{ sc.name }}</span>
+      <span><i class="bi bi-calendar3"></i> {% if asof %}كما في {{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
+      {% if not asof and (gran_on or not keep.report) %}<span><i class="bi bi-bar-chart-steps"></i> {{ GRANS[sc.gran] }}</span>{% endif %}
+      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+    </div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap rv-tools align-items-start">
+    <details class="rv-quick"><summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-calendar-range"></i> تعديل سريع للفترة</summary><form class="d-flex gap-1 align-items-center flex-wrap rv-form mt-2" method="get">
       {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
       <input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm rv-date">
       <input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm rv-date">
       <select name="gran" class="form-select form-select-sm rv-gran">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select>
-      <button class="btn btn-sm btn-outline-secondary">عرض</button>
-    </form>
+      <button class="btn btn-sm btn-brand">عرض</button>
+    </form></details>
     {% if not single %}<a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?{{ qs }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
     <a class="btn btn-sm btn-brand" href="/reports/export.pdf?{{ qs }}"><i class="bi bi-file-earmark-pdf"></i> PDF</a>{% endif %}
-    <a class="btn btn-sm btn-outline-secondary" href="/reports?g={{ sc.group.id }}">كل التقارير</a>
+    
   </div>
 </div>
 {% for mt, reps in sections %}{% for r in reps %}
 <div class="card mb-3"><div class="card-body">
-  <div class="d-flex justify-content-between flex-wrap gap-2"><h5 class="m-0">{{ r.title }}</h5>
+  {% if not keep.report %}<div class="d-flex justify-content-between flex-wrap gap-2"><h5 class="m-0">{{ r.title }}</h5>
   <div class="d-flex gap-1">{% if not single %}<a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">Excel</a>
   <a class="btn btn-sm btn-outline-secondary" href="/reports/export.pdf?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">PDF</a>{% endif %}</div></div>
-  <div class="small text-muted mb-2">{{ r.subtitle }}</div>
+  <div class="small text-muted mb-2">{{ r.subtitle }}</div>{% endif %}
   {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid #E2E6EA;border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
   {% if r.chart and r.rows %}<div class="mb-3 rv-chart" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% if r.rows %}

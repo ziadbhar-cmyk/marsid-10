@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+.pk-wrap{max-width:1100px}
+.pk-step{display:flex;align-items:center;gap:10px;margin:22px 0 10px}
+.pk-step .n{width:28px;height:28px;border-radius:50%;background:#0F5E59;color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
+.pk-step h2{font-size:17px;margin:0;font-weight:700}
+.pk-grp{font-size:13px;color:#5B6B78;font-weight:600;margin:12px 2px 6px}
+.pk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.pk-card{position:relative;display:block;border:1.5px solid #E2E6EA;background:#fff;border-radius:12px;padding:12px 14px 12px 36px;cursor:pointer;transition:.15s;height:100%}
+.pk-card:hover{border-color:#2FA38F}
+.pk-card input{position:absolute;opacity:0}
+.pk-card .t{font-weight:700;color:#1D2B36;display:block}
+.pk-card .d{font-size:12.5px;color:#5B6B78;display:block;margin-top:3px;line-height:1.5}
+.pk-card .tag{font-size:11px;background:#EEF2F1;color:#0F5E59;border-radius:8px;padding:0 6px;margin-top:6px;display:inline-block}
+.pk-card::after{content:"";position:absolute;left:12px;top:14px;width:16px;height:16px;border-radius:50%;border:2px solid #C5CFCD}
+.pk-card:has(input:checked){border-color:#0F5E59;background:#F1F8F6;box-shadow:0 0 0 3px rgba(15,94,89,.08)}
+.pk-card:has(input:checked)::after{border:5px solid #0F5E59}
+.pk-chips{display:flex;flex-wrap:wrap;gap:8px}
+.pk-chips label{border:1.5px solid #E2E6EA;background:#fff;border-radius:20px;padding:6px 14px;cursor:pointer;font-size:14px}
+.pk-chips input{display:none}
+.pk-chips label:has(input:checked){background:#0F5E59;border-color:#0F5E59;color:#fff}
+.pk-dates{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:end}
+.pk-dates>div{min-width:160px}
+.pk-dates label{font-size:12.5px;color:#5B6B78;display:block;margin-bottom:3px}
+.pk-asof{display:none;font-size:13px;color:#A15C00;background:#FFF8EC;border:1px solid #F3DFB7;border-radius:8px;padding:7px 12px;margin-top:10px}
+.pk-bar{position:sticky;bottom:0;background:linear-gradient(transparent,#F4F6F6 30%);padding:18px 0 10px;margin-top:18px;z-index:5}
+.pk-bar .inner{background:#fff;border:1px solid #E2E6EA;border-radius:14px;padding:10px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 6px 20px rgba(0,0,0,.06)}
+.pk-sum{font-size:13.5px;color:#5B6B78}.pk-sum b{color:#1D2B36}
+.pk-go{min-width:150px}
+@media(max-width:900px){.pk-grid{grid-template-columns:1fr}.pk-bar{bottom:62px}.pk-bar .inner{flex-direction:column;align-items:stretch}.pk-go{width:100%}.pk-dates>div{flex:1}}
+</style>
+
+<div class="pk-wrap">
+<div class="top"><div><h1><i class="bi {{ P.icon }}"></i> {{ P.title }}</h1><div class="sub">اختار التقرير والفترة، وبعدها اضغط «عرض التقرير»</div></div>
+  <a class="btn btn-sm btn-outline-secondary" href="/reports/view?g={{ sc.group.id }}&module={{ P.groups[0].module }}&all=1&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}" title="كل تقارير القسم تحت بعض">عرض الكل مرة وحدة</a>
+</div>
+
+<form id="pk" method="get" action="/reports/view">
+<div class="pk-step"><span class="n">1</span><h2>شن التقرير اللي تبيه؟</h2></div>
+{% for grp in P.groups %}
+  {% if P.groups|length > 1 %}<div class="pk-grp">{{ grp.title }}</div>{% endif %}
+  <div class="pk-grid">
+  {% for r in grp.reports %}
+    <label class="pk-card"><input type="radio" name="report" value="{{ r.key }}" data-asof="{{ 1 if r.asof else 0 }}" data-gran="{{ 1 if r.gran else 0 }}" data-title="{{ r.title }}"
+      {{ 'checked' if (sel == r.key) or (not sel and loop.first and loop.length and grp == P.groups[0]) }}>
+      <span class="t">{{ r.title }}</span>{% if r.desc %}<span class="d">{{ r.desc }}</span>{% endif %}
+      {% if r.asof %}<span class="tag">رصيد كما في تاريخ</span>{% endif %}</label>
+  {% endfor %}
+  </div>
+{% endfor %}
+
+<div class="pk-step"><span class="n">2</span><h2>الفترة</h2></div>
+<div class="pk-chips" id="per">
+  {% for k, t in [('today','اليوم'),('yesterday','أمس'),('week','هذا الأسبوع'),('month','هذا الشهر'),('lmonth','الشهر اللي فات'),('quarter','هذا الربع'),('year','هذي السنة'),('custom','من تاريخ لتاريخ')] %}
+  <label><input type="radio" name="_p" value="{{ k }}"> {{ t }}</label>{% endfor %}
+</div>
+<div class="pk-dates">
+  <div><label for="st">من</label><input id="st" type="date" name="start" class="form-control" value="{{ sc.start }}"></div>
+  <div><label for="en" id="enl">إلى</label><input id="en" type="date" name="end" class="form-control" value="{{ sc.end }}"></div>
+  <div id="granbox"><label for="gr">التجميع</label><select id="gr" name="gran" class="form-select">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select></div>
+</div>
+<div class="pk-asof" id="asof"><i class="bi bi-info-circle"></i> هذا التقرير يعرض الرصيد كما في تاريخ «إلى»، وتاريخ البداية ما يأثرش عليه.</div>
+
+<div class="pk-step"><span class="n">3</span><h2>الشركة أو الوحدة</h2></div>
+<div style="max-width:420px">
+<select name="g" class="form-select">
+  {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == sc.group.id }}>{{ grp.name }} (كل الوحدات)</option>{% endfor %}
+  {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == sc.group.id }}>{{ np.name }}</option>{% endfor %}
+</select></div>
+
+<div class="pk-bar"><div class="inner">
+  <div class="pk-sum" id="sum"></div>
+  <button class="btn btn-brand pk-go" type="submit"><i class="bi bi-play-fill"></i> عرض التقرير</button>
+</div></div>
+</form>
+</div>
+
+<script>
+(function(){
+  const f=document.getElementById('pk'), st=document.getElementById('st'), en=document.getElementById('en');
+  const T=new Date('{{ today_s }}T12:00:00');
+  const iso=d=>d.toISOString().slice(0,10), add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x;};
+  const R={
+    today:()=>[T,T], yesterday:()=>[add(T,-1),add(T,-1)],
+    week:()=>{const dow=(T.getDay()+1)%7; return [add(T,-dow),T];},   // week starts Saturday
+    month:()=>[new Date(T.getFullYear(),T.getMonth(),1,12),T],
+    lmonth:()=>[new Date(T.getFullYear(),T.getMonth()-1,1,12),new Date(T.getFullYear(),T.getMonth(),0,12)],
+    quarter:()=>[new Date(T.getFullYear(),3*Math.floor(T.getMonth()/3),1,12),T],
+    year:()=>[new Date(T.getFullYear(),0,1,12),T]
+  };
+  const fmt=s=>{if(!s)return'';const [y,m,d]=s.split('-');return d+'/'+m+'/'+y;};
+  function match(){
+    for(const k in R){const [a,b]=R[k]();if(iso(a)===st.value&&iso(b)===en.value)return k;}
+    return 'custom';
+  }
+  function sync(){
+    const r=f.querySelector('input[name=report]:checked');
+    const asof=r&&r.dataset.asof==='1', gran=r&&r.dataset.gran==='1';
+    document.getElementById('asof').style.display=asof?'block':'none';
+    st.parentElement.style.opacity=asof?.45:1;
+    document.getElementById('enl').textContent=asof?'كما في تاريخ':'إلى';
+    document.getElementById('granbox').style.display=gran?'':'none';
+    const g=f.querySelector('select[name=g]');
+    document.getElementById('sum').innerHTML=r?('<b>'+r.dataset.title+'</b> · '+(asof?('كما في '+fmt(en.value)):('من '+fmt(st.value)+' إلى '+fmt(en.value)))+' · '+g.options[g.selectedIndex].text):'اختار تقرير';
+  }
+  document.getElementById('per').addEventListener('change',e=>{
+    const k=e.target.value; if(R[k]){const [a,b]=R[k]();st.value=iso(a);en.value=iso(b);}
+    else st.focus();
+    sync();
+  });
+  [st,en].forEach(x=>x.addEventListener('change',()=>{const k=match();f.querySelector('#per input[value='+k+']').checked=true;sync();}));
+  f.addEventListener('change',sync);
+  {% if not have_dates %}{const [a,b]=R.month();st.value=iso(a);en.value=iso(b);}{% endif %}
+  const k=match(); f.querySelector('#per input[value='+k+']').checked=true;
+  f.addEventListener('submit',()=>{f.querySelectorAll('[name=_p]').forEach(x=>x.disabled=true);});
+  sync();
+})();
+</script>
+{% endblock %}
