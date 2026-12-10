@@ -136,7 +136,7 @@ def render(request, name, **ctx):
         gid = None
         if sc is not None and getattr(sc, "group", None) and sc.group.get("id"):
             gid, gname = sc.group["id"], sc.group.get("name", "")
-        elif ctx.get("p") is not None and getattr(ctx["p"], "id", None):
+        elif ctx.get("p") is not None and getattr(ctx["p"], "id", None) and request.url.path.startswith("/projects/"):
             gid, gname = f"p{ctx['p'].id}", ctx["p"].name
         if gid:
             ctx["cur_g"], ctx["cur_g_name"] = gid, gname or ctx["cur_g_name"]
@@ -303,10 +303,26 @@ def home(request: Request, db=Depends(get_db), u=Depends(user)):
 
 @app.get("/scope")
 def set_scope(g: str = "", next: str = "/", db=Depends(get_db), u=Depends(user)):
+    """Switch company/unit and stay on the same kind of page, now for the new choice."""
+    from urllib.parse import urlsplit, parse_qsl, urlencode
     nxt = next if next.startswith("/") and not next.startswith("//") else "/"
-    if nxt.startswith("/reports") or nxt.startswith("/search"):
-        nxt = "/" if nxt.startswith("/search") else f"{nxt}?g={quote(g)}"
-    r = RedirectResponse(nxt, status_code=303)
+    parts = urlsplit(nxt)
+    path = parts.path or "/"
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in ("g", "doc", "sel")]
+    if path in ("/reports", "/reports/view", "/reports/statement", "/reports/item"):
+        if path == "/reports/view" and not any(k in ("module", "report", "section") for k, _ in params):
+            params.append(("section", "sales"))
+        if path == "/reports/view" and any(k == "report" and v == "invoice_track" for k, v in params):
+            path, params = "/", []
+        dest = path + "?" + urlencode([("g", g)] + params) if path != "/" else "/"
+    elif path.startswith("/projects/") and g.startswith("p"):
+        seg = path.split("/")
+        dest = f"/projects/{g[1:]}" + ("/" + "/".join(seg[3:]) if len(seg) > 3 and seg[3] else "")
+    elif path in ("/settings", "/projects/new"):
+        dest = path
+    else:  # home, search, a single document, a project page of another company
+        dest = "/"
+    r = RedirectResponse(dest, status_code=303)
     r.set_cookie("scope", g, max_age=3600 * 24 * 365, httponly=True, samesite="lax")
     return r
 
