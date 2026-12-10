@@ -1,5 +1,6 @@
 import csv
 import io
+import contextvars
 import json
 import os
 import re
@@ -41,6 +42,16 @@ app.add_middleware(SessionMiddleware, secret_key=C.SECRET_KEY, max_age=60 * 60 *
                    https_only=False, same_site="lax")
 app.mount("/static", StaticFiles(directory=C.BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=C.BASE_DIR / "templates")
+
+
+@app.middleware("http")
+async def _report_filters(request, call_next):
+    qp = request.query_params
+    tok = FILTERS.set({k: qp.get(k, "").strip() for k in FKEYS if qp.get(k, "").strip()})
+    try:
+        return await call_next(request)
+    finally:
+        FILTERS.reset(tok)
 
 AGENT_DIR = Path(os.getenv("AGENT_DIR", C.BASE_DIR.parent.parent / "agent"))
 PALETTE = ["#0F6E56", "#534AB7", "#993C1D", "#185FA5", "#993556", "#854F0B", "#3B6D11", "#5F5E5A"]
@@ -906,10 +917,16 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "manual": []}
 
 
-def _scope(db, g, start, end, gran, doc=""):
+FKEYS = ("account", "item", "party", "qty")
+FILTERS = contextvars.ContextVar("report_filters", default={})
+FLABEL = {"account": "الخزينة", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط"}
+
+
+def _scope(db, g, start, end, gran, doc="", f=None):
     sc = _scope0(db, g, start, end, gran)
     if sc is not None:
         sc.doc = doc or ""
+        sc.f = dict(FILTERS.get() if f is None else f)
     return sc
 
 
@@ -1008,12 +1025,14 @@ def _report_view(request, g, module, report, start, end, gran, db):
     keep.update({"module": module} if module else {})
     keep.update({"report": report} if report else {})
     keep.update({"doc": sc.doc} if sc.doc else {})
+    keep.update(sc.f)
     qs = "&".join(f"{k}={quote(str(v))}" for k, v in keep.items()) + "&" + _qs(sc)
     qs_nog = _qs(sc) + (f"&doc={quote(sc.doc)}" if sc.doc else "")
     section = R.MODULE_SECTION.get(R.REPORTS[report][0]) if report else R.MODULE_SECTION.get(module)
     sec_title = R.SECTIONS[section]["title"] if section else ""
     return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
                   qs=qs, qs_nog=qs_nog, section=section, sec_title=sec_title,
+                  flt=[(FLABEL[k], v) for k, v in sc.f.items()],
                   asof=report in R.ASOF, gran_on=report in R.NEEDS_GRAN, rdesc=R.REPORT_DESC.get(report, ""))
 
 
@@ -1083,12 +1102,12 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     if job and job["state"] == "error":
         CACHE.JOBS.pop(sig, None)
         return HTMLResponse(_wait_page(title, error=job["err"], url=str(request.url)))
-    gid, doc_q = sc.group["id"], sc.doc
+    gid, doc_q, f_q = sc.group["id"], sc.doc, dict(sc.f)
 
     def build():
         db2 = SessionLocal()
         try:
-            sc2 = _scope(db2, gid, start, end, gran, doc_q)
+            sc2 = _scope(db2, gid, start, end, gran, doc_q, f_q)
             sc2.max_cols = 14
             sections = _sections_from_request(sc2, module, report, mods)
             mr = 40 if full else 400
@@ -1132,6 +1151,28 @@ def report_item(request: Request, g: str = "", item: str = "", start: str = "", 
     from urllib.parse import urlencode
     return render(request, "report_view.html", _db=db, sc=sc, sections=[("المخزون", [r])], heading=r["title"], keep=keep,
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
+
+
+@app.get("/reports/options.json")
+def report_options(g: str = "", kind: str = "item", q: str = "", db=Depends(get_db), u=Depends(user)):
+    """Choices for the options page: cash boxes, items or parties of the chosen company."""
+    from fastapi.responses import JSONResponse
+    sc = _scope(db, g, "", "", "month", f={})
+    if not sc:
+        return JSONResponse([])
+    base = select(Fact.branch if kind == "account" else Fact.item if kind == "item" else Fact.party).where(Fact.project_id.in_(sc.pids))
+    col_ = Fact.branch if kind == "account" else Fact.item if kind == "item" else Fact.party
+    if kind == "account":
+        base = base.where(Fact.dataset == "cash")
+    elif kind == "item":
+        base = base.where(Fact.dataset.in_(["sales", "purchases", "stock"]))
+    else:
+        base = base.where(Fact.dataset.in_(["sales", "purchases", "cash", "balances"]))
+    base = base.where(col_.isnot(None), col_ != "")
+    if q.strip():
+        base = base.where(or_(col_.ilike(f"%{q.strip()}%"), Fact.code == q.strip()) if kind == "item" else col_.ilike(f"%{q.strip()}%"))
+    vals = [r[0] for r in db.execute(base.distinct().order_by(col_).limit(300 if kind == "account" else 40)).all()]
+    return JSONResponse(vals)
 
 
 _TRACK = {}

@@ -28,6 +28,9 @@
 .pk-bar .inner{background:#fff;border:1px solid #E2E6EA;border-radius:14px;padding:10px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 6px 20px rgba(0,0,0,.06)}
 .pk-sum{font-size:13.5px;color:#5B6B78}.pk-sum b{color:#1D2B36}
 .pk-go{min-width:150px}
+.pk-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;max-width:1000px}
+.pf label{font-size:13px;color:#5B6B78;display:block;margin-bottom:4px}.pf label i{color:#0F5E59}
+.pf .pk-chips label{color:inherit;margin:0}
 @media(max-width:900px){.pk-grid{grid-template-columns:1fr}.pk-bar{bottom:62px}.pk-bar .inner{flex-direction:column;align-items:stretch}.pk-go{width:100%}.pk-dates>div{flex:1}}
 </style>
 
@@ -42,7 +45,7 @@
   {% if P.groups|length > 1 %}<div class="pk-grp">{{ grp.title }}</div>{% endif %}
   <div class="pk-grid">
   {% for r in grp.reports %}
-    <label class="pk-card"><input type="radio" name="report" value="{{ r.key }}" data-asof="{{ 1 if r.asof else 0 }}" data-gran="{{ 1 if r.gran else 0 }}" data-title="{{ r.title }}"
+    <label class="pk-card"><input type="radio" name="report" value="{{ r.key }}" data-asof="{{ 1 if r.asof else 0 }}" data-gran="{{ 1 if r.gran else 0 }}" data-title="{{ r.title }}" data-f="{{ r.filters|join(',') }}"
       {{ 'checked' if (sel == r.key) or (not sel and loop.first and loop.length and grp == P.groups[0]) }}>
       <span class="t">{{ r.title }}</span>{% if r.desc %}<span class="d">{{ r.desc }}</span>{% endif %}
       {% if r.asof %}<span class="tag">رصيد كما في تاريخ</span>{% endif %}</label>
@@ -62,7 +65,22 @@
 </div>
 <div class="pk-asof" id="asof"><i class="bi bi-info-circle"></i> هذا التقرير يعرض الرصيد كما في تاريخ «إلى»، وتاريخ البداية ما يأثرش عليه.</div>
 
-<div class="pk-step"><span class="n">3</span><h2>الشركة أو الوحدة</h2></div>
+<div id="fstep">
+<div class="pk-step"><span class="n">3</span><h2>تحديد أكثر <small class="text-muted fw-normal" style="font-size:13px">(اختياري — خليه فاضي للكل)</small></h2></div>
+<div class="pk-filters">
+  <div class="pf" data-k="account"><label for="f-account"><i class="bi bi-safe"></i> الخزينة / المصرف</label>
+    <select id="f-account" name="account" class="form-select"><option value="">كل الخزائن</option></select></div>
+  <div class="pf" data-k="item"><label for="f-item"><i class="bi bi-box"></i> الصنف (اسم أو كود أو جزء منه)</label>
+    <input id="f-item" name="item" class="form-control" list="dl-item" autocomplete="off" placeholder="مثلاً: مرآة" value="{{ request.query_params.get('item','') }}"><datalist id="dl-item"></datalist></div>
+  <div class="pf" data-k="party"><label for="f-party"><i class="bi bi-person"></i> الزبون / المورد / الجهة</label>
+    <input id="f-party" name="party" class="form-control" list="dl-party" autocomplete="off" placeholder="اكتب الاسم" value="{{ request.query_params.get('party','') }}"><datalist id="dl-party"></datalist></div>
+  <div class="pf" data-k="qty"><label>طريقة العرض</label>
+    <div class="pk-chips"><label><input type="radio" name="qty" value="" {{ '' if request.query_params.get('qty') else 'checked' }}> كميات ومبالغ</label>
+    <label><input type="radio" name="qty" value="1" {{ 'checked' if request.query_params.get('qty') }}> كميات بس</label></div></div>
+</div>
+</div>
+
+<div class="pk-step"><span class="n" id="unit-n">4</span><h2>الشركة أو الوحدة</h2></div>
 <div style="max-width:420px">
 <select name="g" class="form-select">
   {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == sc.group.id }}>{{ grp.name }} (كل الوحدات)</option>{% endfor %}
@@ -94,15 +112,41 @@
     for(const k in R){const [a,b]=R[k]();if(iso(a)===st.value&&iso(b)===en.value)return k;}
     return 'custom';
   }
+  const G=()=>f.querySelector('select[name=g]').value;
+  const want='{{ request.query_params.get("account","") }}';
+  async function loadAccounts(){
+    const sel=document.getElementById('f-account'); const cur=sel.value||want;
+    try{const r=await fetch('/reports/options.json?kind=account&g='+encodeURIComponent(G()));const a=await r.json();
+      sel.innerHTML='<option value="">كل الخزائن</option>'+a.map(x=>'<option'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');}catch(e){}
+  }
+  let tmr;
+  function hook(kind){
+    const inp=document.getElementById('f-'+kind), dl=document.getElementById('dl-'+kind);
+    inp.addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(async()=>{
+      try{const r=await fetch('/reports/options.json?kind='+kind+'&g='+encodeURIComponent(G())+'&q='+encodeURIComponent(inp.value));
+        const a=await r.json();dl.innerHTML=a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join('');}catch(e){}},250);});
+  }
+  hook('item');hook('party');loadAccounts();
+  f.querySelector('select[name=g]').addEventListener('change',loadAccounts);
+  function shown(){const r=f.querySelector('input[name=report]:checked');return r&&r.dataset.f?r.dataset.f.split(','):[];}
   function sync(){
     const r=f.querySelector('input[name=report]:checked');
+    const fl=shown();
+    document.querySelectorAll('.pf').forEach(x=>x.style.display=fl.includes(x.dataset.k)?'':'none');
+    document.getElementById('fstep').style.display=fl.length?'':'none';
+    document.getElementById('unit-n').textContent=fl.length?'4':'3';
     const asof=r&&r.dataset.asof==='1', gran=r&&r.dataset.gran==='1';
     document.getElementById('asof').style.display=asof?'block':'none';
     st.parentElement.style.opacity=asof?.45:1;
     document.getElementById('enl').textContent=asof?'كما في تاريخ':'إلى';
     document.getElementById('granbox').style.display=gran?'':'none';
     const g=f.querySelector('select[name=g]');
-    document.getElementById('sum').innerHTML=r?('<b>'+r.dataset.title+'</b> · '+(asof?('كما في '+fmt(en.value)):('من '+fmt(st.value)+' إلى '+fmt(en.value)))+' · '+g.options[g.selectedIndex].text):'اختار تقرير';
+    const ex=[];
+    if(fl.includes('account')&&document.getElementById('f-account').value) ex.push('خزينة: '+document.getElementById('f-account').value);
+    if(fl.includes('item')&&document.getElementById('f-item').value) ex.push('صنف: '+document.getElementById('f-item').value);
+    if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
+    if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
+    document.getElementById('sum').innerHTML=r?('<b>'+r.dataset.title+'</b> · '+(asof?('كما في '+fmt(en.value)):('من '+fmt(st.value)+' إلى '+fmt(en.value)))+' · '+g.options[g.selectedIndex].text+(ex.length?' · <b>'+ex.join(' · ')+'</b>':'')):'اختار تقرير';
   }
   document.getElementById('per').addEventListener('change',e=>{
     const k=e.target.value; if(R[k]){const [a,b]=R[k]();st.value=iso(a);en.value=iso(b);}
@@ -110,10 +154,16 @@
     sync();
   });
   [st,en].forEach(x=>x.addEventListener('change',()=>{const k=match();f.querySelector('#per input[value='+k+']').checked=true;sync();}));
-  f.addEventListener('change',sync);
+  f.addEventListener('change',sync);f.addEventListener('input',sync);
   {% if not have_dates %}{const [a,b]=R.month();st.value=iso(a);en.value=iso(b);}{% endif %}
   const k=match(); f.querySelector('#per input[value='+k+']').checked=true;
-  f.addEventListener('submit',()=>{f.querySelectorAll('[name=_p]').forEach(x=>x.disabled=true);});
+  f.addEventListener('submit',()=>{
+    f.querySelectorAll('[name=_p]').forEach(x=>x.disabled=true);
+    const fl=shown();
+    document.querySelectorAll('.pf').forEach(x=>{x.querySelectorAll('input,select').forEach(el=>{
+      if(!fl.includes(x.dataset.k)||(el.type!=='radio'&&!el.value)||(el.type==='radio'&&(!el.checked||!el.value))) el.disabled=true;});});
+    if(!fl.length||true){const gb=document.getElementById('granbox');if(gb.style.display==='none')gb.querySelector('select').disabled=false;}
+  });
   sync();
 })();
 </script>

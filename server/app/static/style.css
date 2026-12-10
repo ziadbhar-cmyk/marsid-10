@@ -129,3 +129,5 @@ body.menu-open .side-shade{display:block;position:fixed;inset:0;background:rgba(
 .rv-quick summary{list-style:none;cursor:pointer}.rv-quick summary::-webkit-details-marker{display:none}
 .rv-quick[open] summary{background:#EEF2F1}
 @media(max-width:900px){.rv-quick{width:100%}.rv-quick summary{width:100%}}
+
+.rv-chosen .rv-f{background:#FFF4E0;color:#7A4A00}.rv-chosen .rv-f i{color:#A15C00}

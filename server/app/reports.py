@@ -90,6 +90,7 @@ class Scope:
         names = {p.id: p.name for p in db.query(Project).filter(Project.id.in_(self.pids))}
         self.unit = names  # project id -> name (المحل / المخزن)
         self.max_cols = 60  # period columns in statements (PDF sets 14 to fit the page)
+        self.f = {}         # filters chosen on the options page: account, item, party, qty
 
     @property
     def period_text(self):
@@ -101,6 +102,13 @@ class Scope:
             q = q.where(Fact.date >= (start or self.start), Fact.date <= (end or self.end))
         if self.internal and ds in ("sales", "purchases", "balances", "adjustments"):
             q = q.where(Fact.party.notin_(self.internal))
+        f = self.f
+        if f.get("account") and ds == "cash":
+            q = q.where(Fact.branch == f["account"])
+        if f.get("item") and ds in ("sales", "purchases", "stock", "stock_moves"):
+            q = q.where(or_(Fact.item.ilike(f"%{f['item']}%"), Fact.code == f["item"]))
+        if f.get("party") and ds in ("sales", "purchases", "cash", "balances", "adjustments"):
+            q = q.where(Fact.party.ilike(f"%{f['party']}%"))
         return q
 
     def rows(self, q):
@@ -1673,6 +1681,7 @@ MODULES = OrderedDict([
     ("sales", {"title": "المبيعات", "group": "op", "reports": [
         ("sales_invoices", "فواتير المبيعات", lambda sc: sales_invoices(sc)),
         ("sales_items", "مبيعات الأصناف", lambda sc: sales_items(sc)),
+        ("sales_qty", "كميات المبيعات (بدون مبالغ)", lambda sc: sales_qty(sc)),
         ("sales_customers", "مبيعات الزبائن", lambda sc: sales_customers(sc)),
         ("sales_month", "المبيعات الشهرية", lambda sc: sales_period(sc, "month")),
         ("sales_week", "المبيعات الأسبوعية", lambda sc: sales_period(sc, "week")),
@@ -1682,6 +1691,7 @@ MODULES = OrderedDict([
     ("stock", {"title": "المخزون", "group": "op", "reports": [
         ("stock_units", "الأرصدة حسب الوحدة", lambda sc: stock_units(sc)),
         ("stock_items", "أرصدة الأصناف", lambda sc: stock_items(sc)),
+        ("stock_qty", "أرصدة الأصناف بالكميات", lambda sc: stock_qty(sc)),
         ("stock_low", "أصناف تحت الحد", lambda sc: stock_low(sc)),
         ("stock_dead", "الأصناف الراكدة", lambda sc: stock_dead(sc)),
         ("stock_reorder", "اقتراح الطلبية الجاية", lambda sc: stock_reorder(sc)),
@@ -1691,12 +1701,14 @@ MODULES = OrderedDict([
         ("purchases_period", "المشتريات حسب الفترة", lambda sc: purchases_period(sc)),
         ("purchases_suppliers", "حسب المورد", lambda sc: purchases_suppliers(sc)),
         ("purchases_items", "حسب الصنف", lambda sc: purchases_items(sc)),
+        ("purchases_qty", "كميات المشتريات (بدون مبالغ)", lambda sc: purchases_qty(sc)),
         ("purchases_currency", "حسب العملة", lambda sc: purchases_currency(sc)),
         ("purchases_invoices", "فواتير الشراء بالعملتين مع مصاريفها", lambda sc: purchases_invoices(sc)),
         ("purchases_expenses", "مصاريف فواتير الشراء", lambda sc: purchases_expenses(sc)),
         ("invoice_track", "تتبع مبيعات فاتورة", lambda sc: invoice_tracking(sc)),
     ]}),
     ("cash", {"title": "الخزائن والمصارف", "group": "op", "reports": [
+        ("cash_ledger", "حركة خزينة معينة ورصيدها", lambda sc: cash_ledger(sc)),
         ("vouchers_in", "إذونات القبض", lambda sc: vouchers(sc, "in")),
         ("vouchers_out", "إذونات الصرف", lambda sc: vouchers(sc, "out")),
         ("transfers", "التحويلات بين الخزائن", lambda sc: transfers(sc)),
@@ -1753,6 +1765,12 @@ def build(sc, module=None, report=None, modules=None):
     """Return list of (module_title, [report dicts]).
     The full report keeps it readable: one period table for sales (by the chosen grouping)
     and no long item lists; the module exports carry everything."""
+    if sc.f.get("qty"):
+        return [(t, [qty_only(r) for r in reps]) for t, reps in _build(sc, module, report, modules)]
+    return _build(sc, module, report, modules)
+
+
+def _build(sc, module=None, report=None, modules=None):
     if report:
         mod, _t, fn = REPORTS[report]
         return [(MODULES[mod]["title"], [fn(sc)])]
@@ -1767,6 +1785,141 @@ def build(sc, module=None, report=None, modules=None):
             reps.insert(0, sales_period(sc, sc.gran if sc.gran != "day" else "month"))
         out.append((MODULES[m]["title"], reps))
     return out
+
+
+# ================================================================== quantity reports and single-account ledger
+
+def _unit_cols(sc):
+    return [(pid, sc.unit.get(pid, "")) for pid in sc.pids if pid in sc.unit]
+
+
+def sales_qty(sc, limit=2000):
+    """Quantities sold per item, split by unit — no money."""
+    q = (sc.base([Fact.item, func.max(Fact.code), Fact.project_id, func.sum(Fact.qty), func.count(func.distinct(Fact.doc)), func.max(Fact.date)],
+                 "sales").where(Fact.item != "").group_by(Fact.item, Fact.project_id))
+    units = _unit_cols(sc)
+    agg = {}
+    for it, code, pid, qty, n, last in sc.rows(q):
+        a = agg.setdefault(it, {"code": code or "", "u": {}, "n": 0, "last": None})
+        a["u"][pid] = a["u"].get(pid, 0) + float(qty or 0)
+        a["n"] += int(n or 0)
+        a["last"] = max([x for x in (a["last"], last) if x]) if (a["last"] or last) else None
+    items = sorted(agg.items(), key=lambda kv: -sum(kv[1]["u"].values()))
+    multi = len(units) > 1
+    rows = []
+    for i, (it, a) in enumerate(items[:limit], 1):
+        r = [i, a["code"], it] + ([a["u"].get(pid, 0) for pid, _ in units] if multi else []) + [sum(a["u"].values()), a["n"], a["last"]]
+        rows.append(r)
+    cols = [col("#", "int"), col("الكود", "text"), col("الصنف", "text")] + \
+           ([col("مباع في " + n, "int") for _, n in units] if multi else []) + \
+           [col("الكمية المباعة", "int"), col("عدد الفواتير", "int"), col("آخر بيع", "date")]
+    k = 3 + (len(units) if multi else 0)
+    total = ["", "", f"{len(items)} صنف"] + ([sum(r[3 + j] for r in rows) for j in range(len(units))] if multi else []) + \
+            [sum(r[k] for r in rows), None, None]
+    top = rows[:12]
+    return rep("sales_qty", "كميات المبيعات", cols, rows, sc, total,
+               chart={"type": "hbar", "labels": [r[2] for r in top], "series": [{"name": "الكمية", "values": [r[k] for r in top]}]},
+               notes=["كميات فقط بدون مبالغ. البيع للوحدات الداخلية (من المخزن للمحل) مش محسوب كمبيعات."])
+
+
+def purchases_qty(sc, limit=2000):
+    """Quantities bought per item — no money."""
+    q = (sc.base([Fact.item, func.max(Fact.code), func.sum(Fact.qty), func.count(func.distinct(Fact.doc)), func.min(Fact.date), func.max(Fact.date)],
+                 "purchases").where(Fact.item != "", func.coalesce(Fact.channel, "") != "مصاريف شراء")
+         .group_by(Fact.item).order_by(func.sum(Fact.qty).desc()))
+    data = sc.rows(q)
+    rows = [[i, code or "", it, float(qt or 0), int(n or 0), first, last] for i, (it, code, qt, n, first, last) in enumerate(data[:limit], 1)]
+    return rep("purchases_qty", "كميات المشتريات",
+               [col("#", "int"), col("الكود", "text"), col("الصنف", "text"), col("الكمية المشتراة", "int"),
+                col("عدد الفواتير", "int"), col("أول شراء", "date"), col("آخر شراء", "date")],
+               rows, sc, ["", "", f"{len(data)} صنف", sum(r[3] for r in rows), None, None, None],
+               notes=["كميات فقط بدون مبالغ."])
+
+
+def stock_qty(sc, limit=3000):
+    """Stock balance in pieces per item, split by unit — no money."""
+    units = _unit_cols(sc)
+    multi = len(units) > 1
+    agg = {}
+    for pid, wh, it, q_, v in stock_rows(sc):
+        a = agg.setdefault(it, {})
+        a[pid] = a.get(pid, 0) + q_
+    items = sorted(agg.items(), key=lambda kv: -sum(kv[1].values()))
+    rows = []
+    for i, (it, a) in enumerate(items[:limit], 1):
+        rows.append([i, it] + ([a.get(pid, 0) for pid, _ in units] if multi else []) + [sum(a.values())])
+    cols = [col("#", "int"), col("الصنف", "text")] + ([col("رصيد " + n, "int") for _, n in units] if multi else []) + [col("الرصيد الكلي", "int")]
+    total = ["", f"{len(items)} صنف"] + [sum(r[j] for r in rows) for j in range(2, len(cols))]
+    return rep("stock_qty", "أرصدة الأصناف بالكميات", cols, rows, sc, total,
+               subtitle=as_of_text(sc), notes=["كميات فقط بدون قيم."] + _stock_note(sc))
+
+
+def cash_ledger(sc, limit=3000):
+    """Movement of one cash box / bank account with opening and running balance.
+    Without a chosen account: one line per account (opening, in, out, closing).
+    A foreign-currency box also shows every amount in its own currency."""
+    acc = sc.f.get("account")
+    if not acc:
+        r = cash_accounts(sc)
+        r["key"], r["title"] = "cash_ledger", "حركة الخزائن (اختار خزينة من الخيارات باش تشوف حركتها بالتفصيل)"
+        return r
+    sgn = case((Fact.amount2 > 0, -1), else_=1)
+    fxv = func.coalesce(Fact.fx, 0)
+    opn = sc.rows(sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0)), func.sum(fxv * sgn)], "cash",
+                          start=date(1900, 1, 1), end=sc.start - timedelta(days=1)))[0]
+    bal = float(opn[0] or 0) - float(opn[1] or 0)
+    q = (sc.base([Fact.date, Fact.doc, Fact.party, Fact.channel, Fact.item, Fact.amount, func.coalesce(Fact.amount2, 0),
+                  Fact.currency, Fact.fx, Fact.rate], "cash").order_by(Fact.date, Fact.doc))
+    data = sc.rows(q)[:limit]
+    curs = {cur_name(r[7]) for r in data if cur_name(r[7]) != LOCAL}
+    fx = len(curs) == 1          # a box kept in one foreign currency
+    cur = next(iter(curs)) if fx else ""
+    fbal = float(opn[2] or 0)
+    ti = to = fi = fo = 0.0
+    if fx:
+        cols = [col("التاريخ", "date"), col("رقم الإذن", "text"), col("الجهة", "text"), col("البيان", "text"),
+                col(f"مقبوض {cur}"), col(f"مدفوع {cur}"), col(f"الرصيد {cur}"), col("سعر الصرف", "rate"),
+                col("مقبوض دينار"), col("مدفوع دينار"), col("الرصيد دينار")]
+        rows, styles = [[None, "", "رصيد أول المدة", "", None, None, fbal, None, None, None, bal]], ["sub"]
+    else:
+        cols = [col("التاريخ", "date"), col("رقم الإذن", "text"), col("الجهة", "text"), col("النوع", "text"), col("البيان", "text"),
+                col("مقبوض"), col("مدفوع"), col("الرصيد")]
+        rows, styles = [[None, "", "رصيد أول المدة", "", "", None, None, bal]], ["sub"]
+    for d, doc, party, ch, desc, i, o, c_, f_, rt in data:
+        i, o, f_ = float(i or 0), float(o or 0), float(f_ or 0)
+        bal += i - o; ti += i; to += o
+        if fx:
+            fin, fout = (f_, 0.0) if i else (0.0, f_)
+            fbal += fin - fout; fi += fin; fo += fout
+            rows.append([d, doc or "", party or "", " — ".join(x for x in (ch, desc) if x), fin or None, fout or None, fbal,
+                         float(rt) if rt else None, i or None, o or None, bal])
+        else:
+            rows.append([d, doc or "", party or "", ch or "", desc or "", i or None, o or None, bal])
+        styles.append("")
+    total = (["", "", "المجموع ورصيد آخر المدة", "", fi, fo, fbal, None, ti, to, bal] if fx
+             else ["", "", "المجموع ورصيد آخر المدة", "", "", ti, to, bal])
+    notes = [f"خزينة بعملة {cur}: كل حركة معروضة بالعملتين."] if fx else []
+    if len(curs) > 1:
+        notes.append("الخزينة فيها أكثر من عملة، فالمبالغ معروضة بالدينار.")
+    return rep("cash_ledger", f"حركة خزينة: {acc}", cols, rows, sc, total, styles=styles, notes=notes)
+
+
+QTY_DROP = {"", "money", "pct", "rate"}
+
+
+def qty_only(r):
+    """Keep text, dates and counts/quantities; drop every money column."""
+    keep = [i for i, c in enumerate(r["columns"]) if c["kind"] not in QTY_DROP]
+    if len(keep) == len(r["columns"]):
+        return r
+    r = dict(r)
+    r["columns"] = [r["columns"][i] for i in keep]
+    r["rows"] = [[row[i] if i < len(row) else None for i in keep] for row in r["rows"]]
+    if r.get("total"):
+        r["total"] = [r["total"][i] if i < len(r["total"]) else None for i in keep]
+    r["chart"] = None
+    r["info"] = None
+    return r
 
 
 # ================================================================== amount in words (تفقيط)
@@ -1835,13 +1988,17 @@ SECTIONS = OrderedDict([
 MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 
 # reports that show a position "as of" a date; the start date does not matter for them
-ASOF = {"stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
+ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
 # reports that need a time breakdown (day / week / month)
 NEEDS_GRAN = {"sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
 PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
+    "sales_qty": "كم قطعة تباعت من كل صنف، ومن أي وحدة — كميات بس",
+    "purchases_qty": "كم قطعة اشترينا من كل صنف — كميات بس",
+    "stock_qty": "رصيد كل صنف بالقطع في المخزن والمحل — كميات بس",
+    "cash_ledger": "تختار خزينة وتشوف رصيدها أول المدة وكل حركة والرصيد بعدها",
     "sales_invoices": "كل فاتورة بيع: رقمها، تاريخها، الزبون والقيمة والربح",
     "sales_items": "كم تباع من كل صنف، قيمته وربحه",
     "sales_customers": "مبيعات كل زبون وربحه",
@@ -1874,6 +2031,15 @@ REPORT_DESC = {
 }
 
 
+# which filters make sense for each module
+MODULE_FILTERS = {
+    "sales": ["item", "party", "qty"], "purchases": ["item", "party", "qty"], "stock": ["item", "qty"],
+    "cash": ["account", "party"], "receivables": ["party"], "payables": ["party"], "adjustments": ["party"],
+    "internal": [], "controls": ["item"], "income": [], "cashflow": [], "balance": [], "expenses": [],
+}
+QTY_NATIVE = {"sales_qty", "purchases_qty", "stock_qty"}
+
+
 def picker(section):
     sec = SECTIONS[section]
     groups = []
@@ -1881,7 +2047,9 @@ def picker(section):
         meta = MODULES.get(m)
         if not meta:
             continue
-        reps = [{"key": k, "title": t, "desc": REPORT_DESC.get(k, ""), "asof": k in ASOF, "gran": k in NEEDS_GRAN}
+        flt = MODULE_FILTERS.get(m, [])
+        reps = [{"key": k, "title": t, "desc": REPORT_DESC.get(k, ""), "asof": k in ASOF, "gran": k in NEEDS_GRAN,
+                 "filters": [x for x in flt if not (x == "qty" and k in QTY_NATIVE)] + (["account"] if k == "cash_ledger" and "account" not in flt else [])}
                 for k, t, _f in meta["reports"] if k not in PICK_SKIP]
         if reps:
             groups.append({"module": m, "title": meta["title"], "reports": reps})
