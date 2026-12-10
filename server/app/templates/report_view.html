@@ -8,7 +8,8 @@
       <span><i class="bi bi-building"></i> {{ sc.name }}</span>
       <span><i class="bi bi-calendar3"></i> {% if asof %}كما في {{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
       {% if not asof and (gran_on or not keep.report) %}<span><i class="bi bi-bar-chart-steps"></i> {{ GRANS[sc.gran] }}</span>{% endif %}
-      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+      {% for k, v in flt or [] %}<span class="rv-f"><i class="bi bi-funnel"></i> {{ k }}{% if v and v != '1' %}: {{ v }}{% endif %}</span>{% endfor %}
+      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','item','party','qty'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
     </div>
   </div>
   <div class="d-flex gap-2 flex-wrap rv-tools align-items-start">
