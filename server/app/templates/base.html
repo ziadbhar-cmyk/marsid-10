@@ -34,7 +34,7 @@
         {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == ng }}>{{ grp.name }}</option>{% endfor %}
         {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == ng }}>{{ np.name }}</option>{% endfor %}
       </select>
-      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
     </form>
 
     <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
