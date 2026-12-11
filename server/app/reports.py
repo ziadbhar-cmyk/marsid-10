@@ -1726,6 +1726,7 @@ MODULES = OrderedDict([
         ("internal_period", "الحركة حسب الفترة", lambda sc: internal_monthly(sc)),
     ]}),
     ("controls", {"title": "الرقابة الداخلية", "group": "op", "reports": [
+        ("recon_balances", "مطابقة الأرصدة مع أبو غريس", lambda sc: recon_report(sc)),
         ("controls", "ملخص الرقابة", lambda sc: controls(sc)),
         ("control_below_cost", "بيع تحت التكلفة", lambda sc: control_below_cost(sc)),
         ("control_no_cost", "بيع بدون تكلفة", lambda sc: control_no_cost(sc)),
@@ -1765,9 +1766,12 @@ def build(sc, module=None, report=None, modules=None):
     """Return list of (module_title, [report dicts]).
     The full report keeps it readable: one period table for sales (by the chosen grouping)
     and no long item lists; the module exports carry everything."""
+    out = _build(sc, module, report, modules)
     if sc.f.get("qty"):
-        return [(t, [qty_only(r) for r in reps]) for t, reps in _build(sc, module, report, modules)]
-    return _build(sc, module, report, modules)
+        out = [(t, [qty_only(r) for r in reps]) for t, reps in out]
+    if report and any(sc.f.get(k) for k in ("cols", "top", "nz", "sort")):
+        out = [(t, [customize(r, sc.f) for r in reps]) for t, reps in out]
+    return out
 
 
 def _build(sc, module=None, report=None, modules=None):
@@ -1904,6 +1908,74 @@ def cash_ledger(sc, limit=3000):
     return rep("cash_ledger", f"حركة خزينة: {acc}", cols, rows, sc, total, styles=styles, notes=notes)
 
 
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def customize(r, f):
+    """Apply the columns and rows chosen on the options page:
+    cols = '0,2,5' (indices to keep, in that order) · sort = column index · dir = asc|desc
+    top = keep the first N rows · nz = hide rows whose numbers are all zero."""
+    r = dict(r)
+    rows = list(r["rows"])
+    styles = list(r.get("styles") or [])
+    ncols = len(r["columns"])
+    structured = any(st in ("sub", "head", "pct") for st in styles)   # statements, ledgers: keep row order
+    n_all = len(rows)
+    notes = list(r.get("notes") or [])
+    if not structured:
+        pairs = list(zip(rows, styles + [""] * (len(rows) - len(styles))))
+        if f.get("nz"):
+            numc = [j for j, c in enumerate(r["columns"]) if c["kind"] not in ("text", "date") and c["label"] != "#"]
+            pairs = [(row, st) for row, st in pairs if any((_num(row[j]) or 0) != 0 for j in numc if j < len(row))] if numc else pairs
+        si = _num(f.get("sort"))
+        if si is not None and 0 <= int(si) < ncols:
+            j = int(si)
+            desc = f.get("dir", "desc") != "asc"
+            kind = r["columns"][j]["kind"]
+            if kind == "text":
+                key = lambda p: str(p[0][j] or "")
+            elif kind == "date":
+                key = lambda p: str(p[0][j] or "")
+            else:
+                key = lambda p: (_num(p[0][j]) if _num(p[0][j]) is not None else float("-inf"))
+            pairs.sort(key=key, reverse=desc)
+        top = int(_num(f.get("top")) or 0)
+        if top > 0:
+            pairs = pairs[:top]
+        rows = [p[0] for p in pairs]
+        styles = [p[1] for p in pairs]
+        # numbering follows the new order
+        if r["columns"] and r["columns"][0]["label"] == "#":
+            rows = [[i] + list(row[1:]) for i, row in enumerate(rows, 1)]
+        if len(rows) != n_all:
+            notes.insert(0, f"معروض {len(rows)} صف من {n_all} حسب اختيارك، والمجموع للصفوف المعروضة.")
+            tot = r.get("total")
+            if tot:
+                new = list(tot)
+                for j, c in enumerate(r["columns"]):
+                    if j < len(new) and c["kind"] in ("", "money", "int") and c["label"] != "#" and _num(tot[j]) is not None:
+                        new[j] = sum(_num(row[j]) or 0 for row in rows if j < len(row))
+                r["total"] = new
+    elif any(f.get(k) for k in ("top", "nz", "sort")):
+        notes.insert(0, "الترتيب والتصفية ما ينطبقوش على الكشوفات (لازم تبقى بترتيب التاريخ).")
+    cols = f.get("cols")
+    if cols:
+        keep = [int(x) for x in str(cols).split(",") if x.strip().isdigit() and int(x) < ncols]
+        if keep:
+            r["columns"] = [r["columns"][i] for i in keep]
+            rows = [[row[i] if i < len(row) else None for i in keep] for row in rows]
+            if r.get("total"):
+                r["total"] = [r["total"][i] if i < len(r["total"]) else None for i in keep]
+            r["chart"] = None
+    r["rows"], r["styles"], r["notes"] = rows, styles, notes
+    r["custom"] = True
+    return r
+
+
 QTY_DROP = {"", "money", "pct", "rate"}
 
 
@@ -1920,6 +1992,81 @@ def qty_only(r):
     r["chart"] = None
     r["info"] = None
     return r
+
+
+# ================================================================== reconciliation with the source system
+
+def recon_data(sc):
+    """Per party: balance in the source system (Abu Ghris snapshot) and the net of every movement Marsad holds.
+    Same signs as the account statement: + the party owes us, - we owe the party."""
+    pids = sc.pids
+    def grp(ds, cols):
+        q = select(Fact.party, *cols).where(Fact.project_id.in_(pids), Fact.dataset == ds, Fact.party.isnot(None), Fact.party != "")
+        return sc.rows(q.group_by(Fact.party))
+    snap, kind = {}, {}
+    for party, ch, amt in sc.rows(select(Fact.party, Fact.channel, func.sum(Fact.amount))
+                                  .where(Fact.project_id.in_(pids), Fact.dataset == "balances").group_by(Fact.party, Fact.channel)):
+        k = kind_words(ch)
+        kind.setdefault(party, k)
+        snap[party] = snap.get(party, 0.0) + (-1 if k == "s" else 1) * float(amt or 0)
+    mov = defaultdict(float)
+    for party, a in grp("sales", [func.sum(Fact.amount)]):
+        mov[party] += float(a or 0)
+    for party, a in grp("purchases", [func.sum(Fact.amount)]):
+        mov[party] -= float(a or 0)
+    for party, i, o in grp("cash", [func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))]):
+        mov[party] += float(o or 0) - float(i or 0)
+    for party, dr, cr in grp("adjustments", [func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))]):
+        mov[party] += float(dr or 0) - float(cr or 0)
+    out = {}
+    for party in set(snap) | {p for p in mov if p in snap}:
+        out[party] = {"kind": kind.get(party, "o"), "bal": round(snap.get(party, 0.0), 2), "mov": round(mov.get(party, 0.0), 2)}
+    return out
+
+
+def recon_compare(prev, cur, tol=1.0):
+    """Day-over-day check: the change in the source balance must equal the change in Marsad's movements.
+    A gap means a movement in the source system that Marsad did not receive (or a back-dated edit)."""
+    gaps = []
+    for party, c in cur.items():
+        p = prev.get(party)
+        if not p:
+            continue
+        d_bal, d_mov = c["bal"] - p["bal"], c["mov"] - p["mov"]
+        if abs(d_bal - d_mov) > tol:
+            gaps.append({"party": party, "kind": c["kind"], "d_bal": round(d_bal, 2), "d_mov": round(d_mov, 2), "gap": round(d_bal - d_mov, 2)})
+    return sorted(gaps, key=lambda g: -abs(g["gap"]))
+
+
+def recon_report(sc):
+    import json as _json
+    from .db import get_setting
+    data = recon_data(sc)
+    st = {}
+    try:
+        st = _json.loads(get_setting(sc.db, f"recon:{sc.group['id']}", "") or "{}")
+    except Exception:
+        st = {}
+    gaps = {g["party"]: g for g in st.get("gaps", [])}
+    who = {"c": "عميل", "s": "مورد", "e": "موظف"}
+    rows, styles = [], []
+    for party, d in sorted(data.items(), key=lambda kv: (-(kv[0] in gaps), -abs(kv[1]["bal"]))):
+        diff = d["bal"] - d["mov"]
+        g = gaps.get(party)
+        if abs(d["bal"]) < 0.5 and abs(d["mov"]) < 0.5 and not g:
+            continue
+        rows.append([party, who.get(d["kind"], "أخرى"), d["bal"], d["mov"], diff,
+                     g["gap"] if g else None, "⚠️ حركة ناقصة" if g else ("مطابق" if abs(diff) < 1 else "رصيد افتتاحي / قديم")])
+        styles.append("warn" if g else "")
+    notes = [f"آخر فحص يومي: {st.get('date', 'لسه ما صارش')} — " + (f"{len(gaps)} حساب فيه حركة ناقصة." if gaps else "كل الحسابات مطابقة."),
+             "«فرق تاريخي» = الرصيد في أبو غريس ناقص مجموع الحركات اللي عند المرصد؛ غالباً رصيد افتتاحي أو حركات قبل بداية الربط، وثابت ما يتغيرش.",
+             "«فرق اليوم» يطلع لما رصيد الحساب في أبو غريس يتغير بمبلغ مختلف عن الحركات الجديدة اللي وصلت للمرصد — يعني فيه حركة ما وصلتش أو تعديل بتاريخ قديم."]
+    return rep("recon_balances", "مطابقة الأرصدة مع أبو غريس",
+               [col("الحساب", "text"), col("النوع", "text"), col("الرصيد في أبو غريس"), col("مجموع حركات المرصد"),
+                col("فرق تاريخي"), col("فرق اليوم"), col("الحالة", "text")],
+               rows, sc, ["المجموع", f"{len(rows)} حساب", sum(r[2] for r in rows), sum(r[3] for r in rows), sum(r[4] for r in rows),
+                          sum(r[5] or 0 for r in rows) or None, ""],
+               styles=styles, notes=notes, subtitle="الرصيد الموجب: عليه لنا · السالب: له علينا")
 
 
 # ================================================================== amount in words (تفقيط)

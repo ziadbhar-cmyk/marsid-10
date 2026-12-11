@@ -63,9 +63,68 @@ def daily_report_if_due():
         now = datetime.now(ZoneInfo(TIMEZONE))
         key = now.date().isoformat()
         if now.hour >= hour and get_setting(db, "last_report_day") != key:
-            ok, _ = send_telegram(db, build_summary(db))
+            try:
+                extra = _recon_daily(db)
+            except Exception as e:
+                extra = [f"🔎 المطابقة ما كملتش: {e}"]
+            msg = build_summary(db) + ("\n\n" + "\n".join(extra) if extra else "\n\n🔎 المطابقة مع أبو غريس: كل الحسابات مطابقة.")
+            ok, _ = send_telegram(db, msg)
             if ok:
                 set_setting(db, "last_report_day", key)
+    finally:
+        db.close()
+
+
+def _recon_daily(db):
+    """Once a day: snapshot every company's balances vs movements and compare with yesterday.
+    Returns message lines for accounts where the source system moved by a different amount than Marsad received."""
+    import json
+    from . import main as M
+    from . import reports as R
+    lines = []
+    for grp in R.load_groups(db) or []:
+        sc = M._scope(db, grp["id"], "", "", "month", f={})
+        if not sc:
+            continue
+        cur = R.recon_data(sc)
+        key = f"recon:{grp['id']}"
+        try:
+            prev = json.loads(get_setting(db, key, "") or "{}")
+        except Exception:
+            prev = {}
+        gaps = R.recon_compare(prev.get("data", {}), cur) if prev.get("data") else []
+        set_setting(db, key, json.dumps({"date": datetime.now(ZoneInfo(TIMEZONE)).date().isoformat(), "data": cur, "gaps": gaps},
+                                        ensure_ascii=False))
+        if gaps:
+            lines.append(f"🔎 مطابقة {grp.get('name', '')}: {len(gaps)} حساب فيه فرق مع أبو غريس")
+            for g in gaps[:5]:
+                lines.append(f"   • {g['party']}: تغير في أبو غريس {g['d_bal']:,.0f} والمرصد {g['d_mov']:,.0f} (فرق {g['gap']:,.0f})")
+    return lines
+
+
+def sync_health():
+    """Every 10 minutes: warn once when a unit stops syncing, and once again when it comes back.
+    Silent at night (laptops are expected to sleep); the daily summary still lists anything stopped."""
+    from datetime import timedelta
+    db = SessionLocal()
+    try:
+        now_l = datetime.now(ZoneInfo(TIMEZONE))
+        quiet = not (8 <= now_l.hour < 23)
+        hours = float(get_setting(db, "stale_hours", "2") or 2)
+        for p in db.query(Project).filter(Project.connector.in_(["agent", "odoo"])).all():
+            seen = p.agent_last_seen if p.connector == "agent" else p.last_sync_at
+            down = (seen is None) or (datetime.utcnow() - seen > timedelta(hours=hours))
+            key = f"alert:{p.id}"
+            was = get_setting(db, key, "")
+            if down and was != "down" and not quiet:
+                last = "ما تمتش أي مزامنة" if seen is None else \
+                    "آخر اتصال من " + str(int((datetime.utcnow() - seen).total_seconds() // 3600)) + " ساعة"
+                ok, _ = send_telegram(db, f"⚠️ الربط متوقف: {p.name}\n{last}. تأكد إن الجهاز شغال ومتصل بالانترنت وما دخلش في وضع السكون.")
+                if ok:
+                    set_setting(db, key, "down")
+            elif not down and was == "down":
+                send_telegram(db, f"✅ رجع الربط: {p.name} — المزامنة شغالة.")
+                set_setting(db, key, "")
     finally:
         db.close()
 

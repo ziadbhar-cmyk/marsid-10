@@ -22,7 +22,7 @@ JOBS = {}                       # key -> {"state": running|error, "t": started, 
 
 def sig_for(request, kind):
     """The request itself, without the data version: identifies a background export job."""
-    items = sorted((k, v) for k, v in request.query_params.multi_items() if k != "_")
+    items = sorted((k, v) for k, v in request.query_params.multi_items() if k not in ("_", "warm", "auto"))
     return (kind, request.url.path, tuple(items), str(today()))
 
 

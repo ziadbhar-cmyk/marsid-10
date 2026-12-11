@@ -50,6 +50,7 @@ th.n{text-align:left}
 td{padding:1.4mm 1.5mm;border-bottom:1px solid #EDF0F2}
 td.n{text-align:left;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums}
 tr{page-break-inside:avoid}
+tr.warn td{background:#FDECEA;color:#8C1D18}
 tr.sub td{background:#F2F6F9;font-weight:700;border-top:1px solid #CBD3DA}
 tr.total td,tr.tot td{background:#E3F4EF;font-weight:700;color:#0B5E4F;border-top:2px solid #0F766E}
 tr.head td{font-weight:700;color:#0F766E;padding-top:2.5mm}
@@ -59,11 +60,17 @@ tr.pct td{color:#5B6B78}
 .toolbar a,.toolbar button{font-family:inherit;font-size:13px;padding:7px 14px;border-radius:7px;border:1px solid #CBD3DA;background:#fff;color:#1B2430;text-decoration:none;cursor:pointer}
 .toolbar .p{background:#0F766E;border-color:#0F766E;color:#fff}
 @media screen{body{background:#E9ECEF}.page-wrap{max-width:{{ '297mm' if landscape else '210mm' }};margin:20px auto;background:#fff;padding:14mm 13mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}.cover{height:auto;min-height:260mm;margin:-14mm -13mm 0}}
-@media print{.toolbar{display:none}}
+.hint{position:fixed;top:54px;left:10px;background:#FFF8EC;border:1px solid #F3DFB7;color:#7A4A00;font-size:12px;padding:6px 10px;border-radius:7px;max-width:330px}
+@media print{.toolbar,.hint{display:none}}
+@media screen and (max-width:700px){.toolbar{position:static;padding:8px;flex-wrap:wrap}.hint{position:static;margin:0 8px 8px}}
 </style>
 </head>
 <body>
-{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">طباعة / حفظ PDF</button>{% if back %}<a href="{{ back }}">رجوع</a>{% endif %}</div>{% endif %}
+{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">حفظ PDF / طباعة</button>
+<a href="/reports/export.pdf?{{ request.url.query|replace('&auto=1','')|replace('auto=1&','') }}" title="ملف PDF جاهز من السيرفر">تحميل كملف</a>
+{% if back %}<a href="{{ back }}">رجوع</a>{% endif %}</div>
+{% if request.query_params.get('auto') %}<div class="hint">اختار <b>«حفظ كـ PDF»</b> في نافذة الطباعة. على الموبايل: مشاركة ← طباعة ← حفظ PDF.</div>
+<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),500));</script>{% endif %}{% endif %}
 <div class="page-wrap">
 {% if cover %}
 <section class="cover">
