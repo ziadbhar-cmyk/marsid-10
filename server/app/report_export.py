@@ -262,3 +262,126 @@ def to_pdf(html):
     except Exception:
         return None
     return HTML(string=html, base_url=str(BASE_DIR / "static")).write_pdf()
+
+
+# ------------------------------------------------------------------ Word
+
+def to_docx(sections, scope, title):
+    """Word file of the same reports: right-to-left, one table per report, landscape for wide tables."""
+    from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+
+    FONT = "Arial"
+    doc = Document()
+    st = doc.styles["Normal"]
+    st.font.name, st.font.size = FONT, Pt(9.5)
+    st.element.rPr.rFonts.set(qn("w:cs"), FONT)
+    st.element.rPr.rFonts.set(qn("w:eastAsia"), FONT)
+    szcs = OxmlElement("w:szCs"); szcs.set(qn("w:val"), "19"); st.element.rPr.append(szcs)
+
+    def rtl_par(p, align=WD_ALIGN_PARAGRAPH.RIGHT):
+        ppr = p._p.get_or_add_pPr()
+        b = OxmlElement("w:bidi"); b.set(qn("w:val"), "1"); ppr.append(b)
+        p.alignment = align
+        p.paragraph_format.space_after = Pt(2)
+        return p
+
+    def run(p, text, bold=False, size=None, color=None):
+        r = p.add_run(text)
+        rpr = r._r.get_or_add_rPr()
+        x = OxmlElement("w:rtl"); x.set(qn("w:val"), "1"); rpr.append(x)
+        r.bold = bold
+        if bold:
+            bcs = OxmlElement("w:bCs"); rpr.append(bcs)
+        if size:
+            r.font.size = Pt(size)
+            s2 = OxmlElement("w:szCs"); s2.set(qn("w:val"), str(int(size * 2))); rpr.append(s2)
+        if color:
+            r.font.color.rgb = RGBColor.from_string(color)
+        r.font.name = FONT
+        r._r.rPr.rFonts.set(qn("w:cs"), FONT)
+        return r
+
+    def shade(cell, hex_):
+        tcpr = cell._tc.get_or_add_tcPr()
+        sh = OxmlElement("w:shd"); sh.set(qn("w:val"), "clear"); sh.set(qn("w:color"), "auto"); sh.set(qn("w:fill"), hex_)
+        tcpr.append(sh)
+
+    def set_orient(sec, wide):
+        sec.orientation = WD_ORIENT.LANDSCAPE if wide else WD_ORIENT.PORTRAIT
+        w, h = Cm(29.7), Cm(21.0)
+        sec.page_width, sec.page_height = (w, h) if wide else (h, w)
+        sec.left_margin = sec.right_margin = Cm(1.3)
+        sec.top_margin = sec.bottom_margin = Cm(1.3)
+
+    first = True
+    reps = [r for _m, rs in sections for r in rs]
+    wide_any = any(len(r["columns"]) >= 8 for r in reps)
+    set_orient(doc.sections[0], wide_any and len(reps) == 1)
+    p = rtl_par(doc.add_paragraph()); run(p, reps[0]["title"] if len(reps) == 1 else title, True, 16, "0F5E59")
+    p = rtl_par(doc.add_paragraph()); run(p, scope.name, False, 10, "5B6B78")
+    for r in reps:
+        if not first and len(reps) > 1:
+            from docx.enum.section import WD_SECTION
+            sec = doc.add_section(WD_SECTION.NEW_PAGE)
+            set_orient(sec, len(r["columns"]) >= 8)
+        first = False
+        if len(reps) > 1:
+            p = rtl_par(doc.add_paragraph()); run(p, r["title"], True, 13, "1D2B36")
+        p = rtl_par(doc.add_paragraph()); run(p, r.get("subtitle") or "", False, 9, "5B6B78")
+        cols = r["columns"]
+        rows = r["rows"][:3000]
+        tot = r.get("total")
+        t = doc.add_table(rows=1 + len(rows) + (1 if tot else 0), cols=len(cols))
+        t.style = "Table Grid"
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tblpr = t._tbl.tblPr
+        bv = OxmlElement("w:bidiVisual"); bv.set(qn("w:val"), "1"); tblpr.append(bv)
+        widths = col_widths(cols)
+        for j, c in enumerate(cols):
+            cell = t.rows[0].cells[j]
+            shade(cell, "13202B")
+            p = rtl_par(cell.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER); run(p, c["label"], True, 9, "FFFFFF")
+        styles = r.get("styles") or []
+        for i, row in enumerate(rows, 1):
+            stl = styles[i - 1] if i - 1 < len(styles) else ""
+            for j, c in enumerate(cols):
+                v = row[j] if j < len(row) else None
+                kind = "pct" if stl == "pct" and j > 0 else c["kind"]
+                cell = t.rows[i].cells[j]
+                al = WD_ALIGN_PARAGRAPH.RIGHT if c["kind"] == "text" else WD_ALIGN_PARAGRAPH.CENTER
+                p = rtl_par(cell.paragraphs[0], al); run(p, fmt(v, kind), stl in ("sub", "total", "head"), 8.5)
+                if stl in ("sub", "total"):
+                    shade(cell, "E3F4EF" if stl == "total" else "F2F6F9")
+                elif stl == "warn":
+                    shade(cell, "FDECEA")
+        if tot:
+            k = len(rows) + 1
+            for j, c in enumerate(cols):
+                v = tot[j] if j < len(tot) else None
+                cell = t.rows[k].cells[j]
+                shade(cell, "E3F4EF")
+                p = rtl_par(cell.paragraphs[0], WD_ALIGN_PARAGRAPH.RIGHT if c["kind"] == "text" else WD_ALIGN_PARAGRAPH.CENTER)
+                run(p, fmt(v, c["kind"]) if not isinstance(v, str) else v, True, 8.5)
+        tw = 26.5 if len(cols) >= 8 else 18.0
+        tot_w = sum(widths) or 1
+        t.autofit = False
+        lay = OxmlElement("w:tblLayout"); lay.set(qn("w:type"), "fixed"); tblpr.append(lay)
+        grid = t._tbl.tblGrid
+        for j, gc in enumerate(grid.findall(qn("w:gridCol"))):
+            gc.set(qn("w:w"), str(int(Cm(tw * widths[j] / tot_w).twips)))
+        for j, wgt in enumerate(widths):
+            for rr in t.rows:
+                rr.cells[j].width = Cm(tw * wgt / tot_w)
+        if len(r["rows"]) > 3000:
+            p = rtl_par(doc.add_paragraph()); run(p, f"معروض أول 3000 سطر من {len(r['rows'])}. للكل استعمل Excel.", False, 8, "A15C00")
+        for note in r.get("notes") or []:
+            p = rtl_par(doc.add_paragraph()); run(p, "• " + note, False, 8.5, "6B7A86")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()

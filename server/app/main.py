@@ -28,7 +28,7 @@ from .db import (AgentTask, Fact, Mapping, Project, SessionLocal, SyncLog, get_s
                  log, now, set_setting)
 from .excel_import import build_rows, guess_mapping, read_table
 from .ingest import upsert
-from .jobs import daily_report_if_due, sync_one_bg, tick
+from .jobs import _recon_daily, daily_report_if_due, sync_health, sync_one_bg, tick
 from .metrics import project_dashboard, overview, today
 from .notify import build_summary, send_telegram
 from . import reports as R
@@ -202,6 +202,7 @@ def _startup():
         sch = BackgroundScheduler(timezone=C.TIMEZONE)
         sch.add_job(tick, "interval", minutes=C.SYNC_MINUTES, id="tick", max_instances=1, coalesce=True)
         sch.add_job(daily_report_if_due, "interval", minutes=10, id="report", max_instances=1)
+        sch.add_job(sync_health, "interval", minutes=10, id="health", max_instances=1)
         sch.start()
 
 
@@ -917,9 +918,26 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "manual": []}
 
 
-FKEYS = ("account", "item", "party", "qty")
+FKEYS = ("account", "item", "party", "qty", "cols", "top", "nz", "sort", "dir")
 FILTERS = contextvars.ContextVar("report_filters", default={})
-FLABEL = {"account": "الخزينة", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط"}
+FLABEL = {"account": "الخزينة", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cols": "أعمدة مختارة",
+          "top": "أول", "nz": "بدون الصفوف الصفرية", "sort": "مرتب", "dir": ""}
+
+
+def _flt_chips(f):
+    out = []
+    for k, v in f.items():
+        if k in ("dir",):
+            continue
+        if k == "cols":
+            out.append(("أعمدة مختارة", str(len([x for x in v.split(",") if x.strip()]))))
+        elif k == "top":
+            out.append((f"أول {v} صف", "1"))
+        elif k == "sort":
+            out.append(("مرتب " + ("تصاعدي" if f.get("dir") == "asc" else "تنازلي"), "1"))
+        else:
+            out.append((FLABEL.get(k, k), v))
+    return out
 
 
 def _scope(db, g, start, end, gran, doc="", f=None):
@@ -1032,7 +1050,7 @@ def _report_view(request, g, module, report, start, end, gran, db):
     sec_title = R.SECTIONS[section]["title"] if section else ""
     return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
                   qs=qs, qs_nog=qs_nog, section=section, sec_title=sec_title,
-                  flt=[(FLABEL[k], v) for k, v in sc.f.items()],
+                  flt=_flt_chips(sc.f),
                   asof=report in R.ASOF, gran_on=report in R.NEEDS_GRAN, rdesc=R.REPORT_DESC.get(report, ""))
 
 
@@ -1077,7 +1095,7 @@ def report_print(request: Request, g: str = "", module: str = "", report: str = 
         cover = 1
     if full and mods and "charts" not in request.query_params:
         charts = 0
-    html = _print_html(request, sc, sections, _doc_title(module, report, full), bool(cover), bool(charts), False, 40 if full else 400)
+    html = _print_html(request, sc, sections, _doc_title(module, report, full), bool(cover), bool(charts), False, 40 if full else (3000 if report else 400))
     return HTMLResponse(html)
 
 
@@ -1090,7 +1108,11 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
     ck, sig = CACHE.key_for(request, "pdf"), CACHE.sig_for(request, "pdf")
     hit = CACHE.get(ck) or CACHE.finished(sig)
     if hit:
+        if request.query_params.get("warm"):
+            return Response(status_code=204)
         return Response(hit[0], media_type=hit[1], headers=hit[2])
+    if request.query_params.get("warm") and CACHE.JOBS.get(sig):
+        return Response(status_code=204)
     mods = request.query_params.getlist("m")
     full = not module and not report
     if full and not mods:
@@ -1120,6 +1142,8 @@ def report_pdf(request: Request, g: str = "", module: str = "", report: str = ""
             db2.close()
 
     CACHE.run_job(sig, ck, build)
+    if request.query_params.get("warm"):
+        return Response(status_code=204)
     return HTMLResponse(_wait_page(title, url=str(request.url)))
 
 
@@ -1151,6 +1175,40 @@ def report_item(request: Request, g: str = "", item: str = "", start: str = "", 
     from urllib.parse import urlencode
     return render(request, "report_view.html", _db=db, sc=sc, sections=[("المخزون", [r])], heading=r["title"], keep=keep,
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
+
+
+@app.get("/recon/run")
+def recon_run(g: str = "", db=Depends(get_db), u=Depends(user)):
+    """Take today's reconciliation snapshot now (the daily job does the same at report time)."""
+    try:
+        _recon_daily(db)
+    except Exception:
+        pass
+    return RedirectResponse(f"/reports/view?g={quote(g)}&report=recon_balances", status_code=303)
+
+
+_COLS = {}
+
+
+@app.get("/reports/columns.json")
+def report_columns(request: Request, g: str = "", report: str = "", start: str = "", end: str = "", gran: str = "month",
+                   db=Depends(get_db), u=Depends(user)):
+    """Column names of one report, as it will be shown with the chosen filters (so the options page can offer them)."""
+    from fastapi.responses import JSONResponse
+    if report not in R.REPORTS:
+        return JSONResponse({"cols": []})
+    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "item", "party", "qty")}
+    key = (g, report, start, end, gran, tuple(sorted(f.items())), ING.DATA_VERSION["v"])
+    if key not in _COLS:
+        sc = _scope(db, g, start, end, gran, f=f)
+        if not sc:
+            return JSONResponse({"cols": []})
+        r = R.build(sc, report=report)[0][1][0]
+        if len(_COLS) > 300:
+            _COLS.clear()
+        _COLS[key] = {"cols": [{"i": i, "label": c["label"], "kind": c["kind"]} for i, c in enumerate(r["columns"])],
+                      "rows": len(r["rows"]), "structured": any(st in ("sub", "head", "pct") for st in (r.get("styles") or []))}
+    return JSONResponse(_COLS[key])
 
 
 @app.get("/reports/options.json")
@@ -1247,6 +1305,27 @@ def report_xlsx(request: Request, g: str = "", module: str = "", report: str = "
     title = _doc_title(module, report, not module and not report)
     data = to_xlsx(sections, sc, title)
     mt, hdr = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {"Content-Disposition": _fname(sc, title, "xlsx")}
+    CACHE.put(ck, data, mt, hdr)
+    return Response(data, media_type=mt, headers=hdr)
+
+
+@app.get("/reports/export.docx")
+def report_docx(request: Request, g: str = "", module: str = "", report: str = "", start: str = "", end: str = "",
+                gran: str = "month", db=Depends(get_db), u=Depends(user)):
+    from .report_export import to_docx
+    sc = _scope(db, g, start, end, gran, request.query_params.get("doc", ""))
+    if not sc:
+        raise HTTPException(404)
+    ck = CACHE.key_for(request, "docx")
+    hit = CACHE.get(ck)
+    if hit:
+        return Response(hit[0], media_type=hit[1], headers=hit[2])
+    sc.max_cols = 14
+    sections = _sections_from_request(sc, module, report, request.query_params.getlist("m"))
+    title = _doc_title(module, report, not module and not report)
+    data = to_docx(sections, sc, title)
+    mt = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    hdr = {"Content-Disposition": _fname(sc, title, "docx")}
     CACHE.put(ck, data, mt, hdr)
     return Response(data, media_type=mt, headers=hdr)
 

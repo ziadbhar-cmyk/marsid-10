@@ -28,6 +28,14 @@
 .pk-bar .inner{background:#fff;border:1px solid #E2E6EA;border-radius:14px;padding:10px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 6px 20px rgba(0,0,0,.06)}
 .pk-sum{font-size:13.5px;color:#5B6B78}.pk-sum b{color:#1D2B36}
 .pk-go{min-width:150px}
+.pk-cols{display:flex;flex-wrap:wrap;gap:7px}
+.pk-cols label{border:1.5px solid #CFE3DE;background:#F1F8F6;border-radius:8px;padding:5px 11px;cursor:pointer;font-size:13.5px;user-select:none}
+.pk-cols label:has(input:not(:checked)){background:#fff;border-color:#E2E6EA;color:#9AA6AF;text-decoration:line-through}
+.pk-cols input{display:none}
+.pk-cols .all{border-style:dashed;background:#fff;color:#0F5E59}
+.pk-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;max-width:1000px;margin-top:12px;align-items:end}
+.pk-rows label{font-size:13px;color:#5B6B78;display:block;margin-bottom:4px}
+.pk-nz .form-check{color:#1D2B36;font-size:14px;padding-top:8px}
 .pk-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;max-width:1000px}
 .pf label{font-size:13px;color:#5B6B78;display:block;margin-bottom:4px}.pf label i{color:#0F5E59}
 .pf .pk-chips label{color:inherit;margin:0}
@@ -40,7 +48,7 @@
 </div>
 
 <form id="pk" method="get" action="/reports/view">
-<div class="pk-step"><span class="n">1</span><h2>شن التقرير اللي تبيه؟</h2></div>
+<div class="pk-step"><span class="n sn"></span><h2>شن التقرير اللي تبيه؟</h2></div>
 {% for grp in P.groups %}
   {% if P.groups|length > 1 %}<div class="pk-grp">{{ grp.title }}</div>{% endif %}
   <div class="pk-grid">
@@ -53,7 +61,7 @@
   </div>
 {% endfor %}
 
-<div class="pk-step"><span class="n">2</span><h2>الفترة</h2></div>
+<div class="pk-step"><span class="n sn"></span><h2>الفترة</h2></div>
 <div class="pk-chips" id="per">
   {% for k, t in [('today','اليوم'),('yesterday','أمس'),('week','هذا الأسبوع'),('month','هذا الشهر'),('lmonth','الشهر اللي فات'),('quarter','هذا الربع'),('year','هذي السنة'),('custom','من تاريخ لتاريخ')] %}
   <label><input type="radio" name="_p" value="{{ k }}"> {{ t }}</label>{% endfor %}
@@ -66,7 +74,7 @@
 <div class="pk-asof" id="asof"><i class="bi bi-info-circle"></i> هذا التقرير يعرض الرصيد كما في تاريخ «إلى»، وتاريخ البداية ما يأثرش عليه.</div>
 
 <div id="fstep">
-<div class="pk-step"><span class="n">3</span><h2>تحديد أكثر <small class="text-muted fw-normal" style="font-size:13px">(اختياري — خليه فاضي للكل)</small></h2></div>
+<div class="pk-step"><span class="n sn"></span><h2>تحديد أكثر <small class="text-muted fw-normal" style="font-size:13px">(اختياري — خليه فاضي للكل)</small></h2></div>
 <div class="pk-filters">
   <div class="pf" data-k="account"><label for="f-account"><i class="bi bi-safe"></i> الخزينة / المصرف</label>
     <select id="f-account" name="account" class="form-select"><option value="">كل الخزائن</option></select></div>
@@ -80,12 +88,25 @@
 </div>
 </div>
 
-<div class="pk-step"><span class="n" id="unit-n">4</span><h2>الشركة أو الوحدة</h2></div>
+<div class="pk-step"><span class="n sn"></span><h2>الشركة أو الوحدة</h2></div>
 <div style="max-width:420px">
 <select name="g" class="form-select">
   {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == sc.group.id }}>{{ grp.name }} (كل الوحدات)</option>{% endfor %}
   {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == sc.group.id }}>{{ np.name }}</option>{% endfor %}
 </select></div>
+
+
+<div class="pk-step"><span class="n sn"></span><h2>الأعمدة والصفوف <small class="text-muted fw-normal" style="font-size:13px">(شيل اللي ما تبيهش)</small></h2></div>
+<div id="colbox" class="pk-cols"><span class="text-muted small">اختار تقرير باش تطلع أعمدته…</span></div>
+<input type="hidden" name="cols" id="f-cols" value="{{ request.query_params.get('cols','') }}">
+<div class="pk-rows">
+  <div><label for="f-top">عدد الصفوف</label><select id="f-top" name="top" class="form-select">
+    {% for v, t in [('', 'الكل'), ('10', 'أول 10'), ('20', 'أول 20'), ('50', 'أول 50'), ('100', 'أول 100'), ('200', 'أول 200')] %}<option value="{{ v }}" {{ 'selected' if request.query_params.get('top','') == v }}>{{ t }}</option>{% endfor %}</select></div>
+  <div><label for="f-sort">ترتيب حسب</label><select id="f-sort" name="sort" class="form-select"><option value="">الترتيب العادي</option></select></div>
+  <div><label for="f-dir">الاتجاه</label><select id="f-dir" name="dir" class="form-select"><option value="desc" {{ 'selected' if request.query_params.get('dir','desc') != 'asc' }}>من الأكبر للأصغر</option><option value="asc" {{ 'selected' if request.query_params.get('dir') == 'asc' }}>من الأصغر للأكبر</option></select></div>
+  <div class="pk-nz"><label class="form-check"><input class="form-check-input" type="checkbox" name="nz" value="1" id="f-nz" {{ 'checked' if request.query_params.get('nz') }}> <span class="form-check-label">إخفاء الصفوف اللي أرقامها كلها صفر</span></label></div>
+</div>
+<div class="small text-muted mt-1" id="rowinfo"></div>
 
 <div class="pk-bar"><div class="inner">
   <div class="pk-sum" id="sum"></div>
@@ -127,6 +148,31 @@
         const a=await r.json();dl.innerHTML=a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join('');}catch(e){}},250);});
   }
   hook('item');hook('party');loadAccounts();
+  const wantCols=(document.getElementById('f-cols').value||'').split(',').filter(x=>x!=='');
+  const wantSort='{{ request.query_params.get("sort","") }}';
+  let colsReq=0, colsKey='';
+  async function loadCols(){
+    const r=f.querySelector('input[name=report]:checked'); if(!r) return;
+    const qty=(shown().includes('qty')&&f.querySelector('input[name=qty]:checked').value)?'1':'';
+    const p=new URLSearchParams({report:r.value,g:G(),start:st.value,end:en.value,gran:f.querySelector('#gr').value});
+    ['account','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
+    if(qty)p.set('qty','1');
+    const key=p.toString(); if(key===colsKey) return; colsKey=key;
+    const box=document.getElementById('colbox'); box.innerHTML='<span class="text-muted small">جاري تحميل الأعمدة…</span>';
+    const my=++colsReq;
+    try{
+      const d=await (await fetch('/reports/columns.json?'+key)).json(); if(my!==colsReq) return;
+      const keep=wantCols.length&&colsKey===key&&box.dataset.first!=='done'?wantCols:null;
+      box.dataset.first='done';
+      box.innerHTML='<label class="all" id="c-all">✓ الكل</label>'+d.cols.map(c=>'<label><input type="checkbox" value="'+c.i+'" '+(!keep||keep.includes(String(c.i))?'checked':'')+'> '+c.label.replace(/</g,'&lt;')+'</label>').join('');
+      document.getElementById('c-all').onclick=()=>{const cbs=box.querySelectorAll('input');const all=[...cbs].every(x=>x.checked);cbs.forEach(x=>x.checked=!all);sync();};
+      const so=document.getElementById('f-sort'), cur=so.value||wantSort;
+      so.innerHTML='<option value="">الترتيب العادي</option>'+d.cols.filter(c=>c.label!=='#').map(c=>'<option value="'+c.i+'" '+(String(c.i)===cur?'selected':'')+'>'+c.label.replace(/</g,'&lt;')+'</option>').join('');
+      ['f-top','f-sort','f-dir','f-nz'].forEach(id=>document.getElementById(id).disabled=d.structured);
+      document.getElementById('rowinfo').textContent=d.structured?'هذا كشف بترتيب التاريخ: تقدر تختار الأعمدة، لكن الترتيب وعدد الصفوف يبقوا زي ما هم.':('التقرير فيه '+d.rows+' صف بالاختيارات الحالية.');
+    }catch(e){box.innerHTML='<span class="text-muted small">تعذر تحميل الأعمدة</span>';}
+  }
+  let colT; const loadColsSoon=()=>{clearTimeout(colT);colT=setTimeout(loadCols,350);};
   f.querySelector('select[name=g]').addEventListener('change',loadAccounts);
   function shown(){const r=f.querySelector('input[name=report]:checked');return r&&r.dataset.f?r.dataset.f.split(','):[];}
   function sync(){
@@ -134,7 +180,7 @@
     const fl=shown();
     document.querySelectorAll('.pf').forEach(x=>x.style.display=fl.includes(x.dataset.k)?'':'none');
     document.getElementById('fstep').style.display=fl.length?'':'none';
-    document.getElementById('unit-n').textContent=fl.length?'4':'3';
+    let n=0;document.querySelectorAll('.sn').forEach(x=>{if(x.offsetParent!==null)x.textContent=++n;});
     const asof=r&&r.dataset.asof==='1', gran=r&&r.dataset.gran==='1';
     document.getElementById('asof').style.display=asof?'block':'none';
     st.parentElement.style.opacity=asof?.45:1;
@@ -146,6 +192,9 @@
     if(fl.includes('item')&&document.getElementById('f-item').value) ex.push('صنف: '+document.getElementById('f-item').value);
     if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
     if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
+    const cb=[...document.querySelectorAll('#colbox input')]; const con=cb.filter(x=>x.checked).length;
+    if(cb.length&&con<cb.length) ex.push(con+' من '+cb.length+' عمود');
+    const tp=document.getElementById('f-top'); if(tp&&tp.value&&!tp.disabled) ex.push('أول '+tp.value+' صف');
     document.getElementById('sum').innerHTML=r?('<b>'+r.dataset.title+'</b> · '+(asof?('كما في '+fmt(en.value)):('من '+fmt(st.value)+' إلى '+fmt(en.value)))+' · '+g.options[g.selectedIndex].text+(ex.length?' · <b>'+ex.join(' · ')+'</b>':'')):'اختار تقرير';
   }
   document.getElementById('per').addEventListener('change',e=>{
@@ -154,17 +203,25 @@
     sync();
   });
   [st,en].forEach(x=>x.addEventListener('change',()=>{const k=match();f.querySelector('#per input[value='+k+']').checked=true;sync();}));
-  f.addEventListener('change',sync);f.addEventListener('input',sync);
+  f.addEventListener('change',e=>{sync(); if(!e.target.closest('#colbox')&&!['f-top','f-sort','f-dir','f-nz'].includes(e.target.id)) loadColsSoon();});
+  f.addEventListener('input',sync);
   {% if not have_dates %}{const [a,b]=R.month();st.value=iso(a);en.value=iso(b);}{% endif %}
   const k=match(); f.querySelector('#per input[value='+k+']').checked=true;
   f.addEventListener('submit',()=>{
     f.querySelectorAll('[name=_p]').forEach(x=>x.disabled=true);
+    const cbs=[...document.querySelectorAll('#colbox input')];
+    const on=cbs.filter(x=>x.checked).map(x=>x.value);
+    const ci=document.getElementById('f-cols');
+    ci.value=(cbs.length&&on.length&&on.length<cbs.length)?on.join(','):'';
+    if(!ci.value) ci.disabled=true;
+    ['f-top','f-sort'].forEach(id=>{const el=document.getElementById(id);if(!el.value)el.disabled=true;});
+    const so=document.getElementById('f-sort'); if(!so.value||so.disabled) document.getElementById('f-dir').disabled=true;
     const fl=shown();
     document.querySelectorAll('.pf').forEach(x=>{x.querySelectorAll('input,select').forEach(el=>{
       if(!fl.includes(x.dataset.k)||(el.type!=='radio'&&!el.value)||(el.type==='radio'&&(!el.checked||!el.value))) el.disabled=true;});});
     if(!fl.length||true){const gb=document.getElementById('granbox');if(gb.style.display==='none')gb.querySelector('select').disabled=false;}
   });
-  sync();
+  sync(); loadCols();
 })();
 </script>
 {% endblock %}

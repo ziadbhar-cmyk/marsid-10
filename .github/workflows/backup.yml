@@ -1,0 +1,44 @@
+name: Daily database backup
+
+# Every night a full copy of the Marsad database is saved as a private download
+# in this repository's Actions tab (kept 30 days). Needs one secret:
+#   DATABASE_URL — the same value as DATABASE_URL in Render > Environment.
+on:
+  schedule:
+    - cron: "15 1 * * *"   # 03:15 Tripoli time
+  workflow_dispatch: {}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check secret
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Add the DATABASE_URL secret (Settings > Secrets and variables > Actions)"; exit 1
+          fi
+      - name: Install PostgreSQL client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Dump
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          URL="${DATABASE_URL/postgresql+psycopg2:/postgresql:}"
+          URL="${URL/postgres+psycopg2:/postgresql:}"
+          d=$(date -u +%Y-%m-%d)
+          pg_dump "$URL" --no-owner --no-privileges -Fc -f "marsad-$d.dump"
+          ls -lh "marsad-$d.dump"
+          echo "D=$d" >> $GITHUB_ENV
+      - name: Save
+        uses: actions/upload-artifact@v4
+        with:
+          name: marsad-backup-${{ env.D }}
+          path: marsad-*.dump
+          retention-days: 30

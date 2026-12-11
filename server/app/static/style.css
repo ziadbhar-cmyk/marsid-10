@@ -131,3 +131,4 @@ body.menu-open .side-shade{display:block;position:fixed;inset:0;background:rgba(
 @media(max-width:900px){.rv-quick{width:100%}.rv-quick summary{width:100%}}
 
 .rv-chosen .rv-f{background:#FFF4E0;color:#7A4A00}.rv-chosen .rv-f i{color:#A15C00}
+.rv-exp{display:flex;gap:6px;flex-wrap:wrap}
