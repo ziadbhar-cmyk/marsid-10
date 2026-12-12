@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}قارئ المنظومة — {{ p.name }}{% endblock %}
+{% block content %}
+<style>
+.sm-wrap{max-width:1180px;margin:0 auto}
+.sm-hero{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.sm-hero .ic{width:52px;height:52px;border-radius:12px;background:var(--brand);color:#fff;display:grid;place-items:center;font-size:25px;flex:none}
+.sm-known{border:1px solid #CFE7E8;background:var(--accent-2);border-radius:8px;padding:14px 16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.sm-known.maybe{background:#FFF6E8;border-color:#F0D9B2}
+.cov{display:flex;flex-wrap:wrap;gap:6px}
+.cov span{border-radius:14px;padding:3px 11px;font-size:13px;background:#EEF0F3;color:var(--muted)}
+.cov span.ok{background:var(--accent-2);color:#075B5F;font-weight:600}
+.meter{height:9px;border-radius:5px;background:#E7E8EC;overflow:hidden;width:220px}.meter i{display:block;height:100%;background:var(--accent)}
+.g-row{display:grid;grid-template-columns:minmax(160px,1.1fr) 90px minmax(170px,1.3fr) 120px;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line-2);font-size:14px}
+.g-row.head{font-weight:700;color:var(--muted);font-size:12.5px;border-bottom:1px solid var(--line)}
+.g-row .t{font-family:ui-monospace,Consolas,monospace;direction:ltr;text-align:right;font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.g-row.dim{opacity:.55}
+.conf{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.conf .meter{width:60px;height:6px}
+details.cols summary{cursor:pointer;color:var(--brand);font-size:12.5px;list-style:none}
+details.cols .cl{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+details.cols .cl span{font-size:12px;background:#F4F4F6;border-radius:4px;padding:1px 7px}
+details.cols .cl b{font-family:ui-monospace,Consolas,monospace;font-weight:600}
+.dr{border:1px solid var(--line);border-radius:8px;margin-bottom:12px;background:#fff}
+.dr-h{display:flex;align-items:center;gap:10px;padding:12px 14px;flex-wrap:wrap}
+.dr-h h3{font-size:16px;font-weight:700;margin:0;flex:1}
+.dr pre{background:#FAFAFB;border-top:1px solid var(--line);margin:0;padding:12px 14px;font-size:12.5px;direction:ltr;text-align:left;white-space:pre-wrap;max-height:260px;overflow:auto}
+.verdict{font-size:13.5px;padding:8px 14px;border-top:1px solid var(--line)}
+.verdict.good{background:#ECF8F1;color:#0E5E2F}.verdict.mid{background:#FFF6E8;color:#6A3D05}.verdict.bad{background:#FDECEA;color:#7A1C17}
+.sample{overflow:auto;border-top:1px solid var(--line)}
+.sample table{font-size:12.5px;width:100%}.sample td,.sample th{padding:4px 8px;border-bottom:1px solid var(--line-2);white-space:nowrap}
+@media(max-width:900px){.g-row{grid-template-columns:1fr 70px;}.g-row .why,.g-row .conf{display:none}}
+</style>
+<div class="sm-wrap">
+<div class="cp"><div class="cp-row">
+  <div class="rv-crumb" style="flex:1"><a href="/projects/{{ p.id }}">{{ p.name }}</a> <span>/</span> <b style="color:var(--ink)">قارئ المنظومة</b></div>
+  <a class="btn btn-sm btn-outline-secondary" href="/projects/{{ p.id }}/mappings"><i class="bi bi-diagram-3"></i> الربط اليدوي</a>
+  <form method="post" action="/projects/{{ p.id }}/smart/discover"><button class="btn btn-sm btn-brand"><i class="bi bi-arrow-repeat"></i> {{ 'اقرأ المنظومة من جديد' if r else 'اقرأ المنظومة' }}</button></form>
+</div></div>
+
+<div class="card mb-3"><div class="card-body sm-hero">
+  <span class="ic"><i class="bi bi-cpu"></i></span>
+  <div style="flex:1;min-width:240px"><h1 style="font-size:20px;font-weight:700;margin:0">قارئ المنظومة</h1>
+  <div style="color:var(--muted);font-size:14px">يقرأ جداول منظومة {{ p.name }} وبياناتها، ويفهم شن فيها: الفواتير، الأصناف، الزبائن، الخزينة… ويكتب الربط بروحه ويجربه قبل ما يعتمده.</div></div>
+  {% if r %}<div><div class="small" style="color:var(--muted)">اللي لقاه من الأساسيات</div>
+  <div class="d-flex align-items-center gap-2"><div class="meter"><i style="width:{{ (r.coverage.score * 100)|round }}%"></i></div><b>{{ (r.coverage.score * 100)|round|int }}%</b></div></div>{% endif %}
+</div></div>
+
+{% if not r %}
+<div class="card"><div class="card-body empty">
+  {% if request.query_params.get('waiting') %}<div class="spinner-border text-secondary mb-2" role="status"></div><div>طلبنا من الوكيل يقرأ المنظومة… الصفحة تتحدث بروحها لما يخلص.</div>
+  <script>setTimeout(()=>location.reload(),6000)</script>
+  {% elif p.connector != 'agent' %}هذا المشروع مربوط بـ {{ p.connector or 'لا شيء' }}، وقارئ المنظومة يخدم مع الوكيل (قواعد البيانات المحلية).
+  {% else %}ما عندناش وصف للمنظومة لين الحين. اضغط «اقرأ المنظومة» والوكيل يجيب الجداول وعينة من البيانات.{% endif %}
+</div></div>
+{% else %}
+
+{% set k = r.known[0] if r.known else None %}
+{% if k and k[2] >= 0.6 %}
+<div class="sm-known mb-3 {{ '' if k[2] >= 0.8 else 'maybe' }}">
+  <i class="bi {{ 'bi-patch-check-fill' if k[2] >= 0.8 else 'bi-question-circle' }}" style="font-size:26px;color:{{ '#0B7F84' if k[2] >= 0.8 else '#9A5B0B' }}"></i>
+  <div style="flex:1;min-width:220px"><b>{{ 'تعرفت عليها: ' if k[2] >= 0.8 else 'تشبه: ' }}{{ k[1] }}</b>
+    <div class="small">{{ (k[2] * 100)|round|int }}% من جداولها موجودة هني. عندنا ربط جاهز ومجرّب ليها{% if k[3] %} — ناقص: {{ k[3][:6]|join('، ') }}{% endif %}.</div></div>
+  <form method="post" action="/projects/{{ p.id }}/mappings/template" onsubmit="return confirm('يستبدل الربط الحالي بالربط الجاهز. نكمل؟')">
+    <input type="hidden" name="key" value="{{ k[0] }}"><button class="btn btn-brand"><i class="bi bi-lightning-charge"></i> طبّق الربط الجاهز</button></form>
+</div>
+{% endif %}
+
+<div class="card mb-3"><div class="card-body">
+  <h5>اللي لقاه</h5>
+  <div class="cov">{% for i in r.coverage['items'] %}<span class="{{ 'ok' if i.found }}">{{ '✓' if i.found else '✗' }} {{ i.label }}</span>{% endfor %}</div>
+</div></div>
+
+<h2 style="font-size:17px;font-weight:700;margin:18px 0 8px">الربط المقترح — جرّبه واعتمده</h2>
+{% for d in r.drafts %}
+<div class="dr" id="dr-{{ d.dataset }}">
+  <div class="dr-h">
+    <h3>{{ DS[d.dataset].label }} {% if d.dataset in have %}<span class="badge badge-gray">عندك ربط حالي</span>{% endif %}</h3>
+    <span class="small" style="color:var(--muted)">من: <span class="mono">{{ d.uses|join(' + ') }}</span></span>
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="smTry('{{ d.dataset }}')"><i class="bi bi-play"></i> جرّب على المنظومة</button>
+    <form method="post" action="/projects/{{ p.id }}/mappings" onsubmit="return confirm('{{ 'يستبدل الربط الحالي لهذا القسم. ' if d.dataset in have else '' }}نعتمد هذا الربط ونبدأ المزامنة؟')">
+      <input type="hidden" name="dataset" value="{{ d.dataset }}"><input type="hidden" name="mode" value="full"><textarea name="sql" hidden>{{ d.sql }}</textarea>
+      {% if d.dataset in have %}<input type="hidden" name="mid" value="{{ (p.mappings|selectattr('dataset','equalto',d.dataset)|first).id }}">{% endif %}
+      <button class="btn btn-sm btn-brand" disabled data-approve><i class="bi bi-check2"></i> اعتمد</button></form>
+  </div>
+  {% for n in d.notes or [] %}<div class="small px-3 pb-2" style="color:#6A3D05"><i class="bi bi-info-circle"></i> {{ n }}</div>{% endfor %}
+  <div class="verdict" hidden></div>
+  <div class="sample" hidden></div>
+  <details><summary class="small px-3 pb-2" style="cursor:pointer;color:var(--brand)">شوف الاستعلام</summary><pre>{{ d.sql }}</pre></details>
+</div>
+{% else %}<div class="card"><div class="card-body empty">ما قدرش يكتب ربط تلقائي لهذي المنظومة. شوف «دليل المنظومة» تحت واستعمل الربط اليدوي.</div></div>{% endfor %}
+
+<h2 style="font-size:17px;font-weight:700;margin:22px 0 8px">دليل المنظومة — شن في كل جدول</h2>
+<div class="card"><div class="card-body" style="padding-top:6px">
+  <div class="g-row head"><div>الجدول</div><div class="num">السطور</div><div>شن فيه</div><div class="conf">الثقة</div></div>
+  {% for g in r.guide %}
+  <div class="g-row {{ 'dim' if g.role == 'other' }}">
+    <div><div class="t" title="{{ g.table }}">{{ g.table }}</div>
+      {% if g.columns %}<details class="cols"><summary>الأعمدة المهمة ({{ g.columns|length }})</summary><div class="cl">{% for c in g.columns[:14] %}<span><b>{{ c.name }}</b> {{ c.meaning }}</span>{% endfor %}</div></details>{% endif %}</div>
+    <div class="num">{{ '{:,}'.format(g.rows) if g.rows is not none else '—' }}</div>
+    <div><b style="font-weight:{{ 700 if g.role != 'other' else 400 }}">{{ g.role_ar }}</b><div class="small why" style="color:var(--muted)">{{ g.why }}</div></div>
+    <div class="conf"><div class="meter"><i style="width:{{ (g.confidence * 100)|round }}%"></i></div>{{ (g.confidence * 100)|round|int }}%</div>
+  </div>
+  {% endfor %}
+</div></div>
+<div class="small mt-2" style="color:var(--muted)">قُرئت: {{ r.read_at.replace('T', ' ') }} (UTC) · الوكيل يقرأ الجداول وعينة صغيرة من كل جدول فقط، بدون ما يغير أي شي في المنظومة.</div>
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function poll(id){
+  for(let i=0;i<90;i++){
+    const r=await (await fetch('/projects/{{ p.id }}/agent/task/'+id)).json();
+    if(r.status==='done'||r.status==='error'){const x=r.result||{}; return x.ok===false?{error:x.error||'فشل'}:(x.data||x);}
+    await new Promise(z=>setTimeout(z,2000));
+  }
+  return {error:'الوكيل ما ردش — تأكد إن جهاز المنظومة شغال'};
+}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function smTry(ds){
+  const box=document.getElementById('dr-'+ds), v=box.querySelector('.verdict'), sm=box.querySelector('.sample'), ap=box.querySelector('[data-approve]');
+  v.hidden=false; v.className='verdict'; v.innerHTML='<span class="spinner-border spinner-border-sm"></span> نجرب على المنظومة…';
+  try{
+    const t=await (await fetch('/projects/{{ p.id }}/smart/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset:ds})})).json();
+    const res=[]; for(const id of t.tasks) res.push(await poll(id));
+    const err=res.find(x=>x&&x.error);
+    if(err){v.className='verdict bad';v.textContent='الاستعلام طلع فيه خطأ: '+err.error;return;}
+    const j=await (await fetch('/projects/{{ p.id }}/smart/judge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataset:ds,results:res})})).json();
+    const s=j.verdict.score; v.className='verdict '+(s>=0.9?'good':s>=0.6?'mid':'bad');
+    v.innerHTML=(s>=0.9?'✅ ':s>=0.6?'⚠️ ':'❌ ')+esc(j.verdict.say)+' — الثقة '+Math.round(s*100)+'%';
+    const smp=res[res.length-1]; if(smp&&smp.columns){sm.hidden=false;
+      sm.innerHTML='<table><tr>'+smp.columns.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr>'+(smp.rows||[]).slice(0,8).map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</table>';}
+    ap.disabled=s<0.6;
+  }catch(e){v.className='verdict bad';v.textContent='تعذرت التجربة: '+e;}
+}
+</script>
+{% endblock %}

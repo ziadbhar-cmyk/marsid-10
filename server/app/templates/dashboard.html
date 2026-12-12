@@ -21,7 +21,7 @@
    {% if p.status=='error' %}<span class="badge badge-err">يوجد خطأ</span>{% elif p.connector=='agent' %}{% if agent_online(p) %}<span class="badge badge-soft">الوكيل متصل</span>{% else %}<span class="badge badge-warn">الوكيل غير متصل</span>{% endif %}{% endif %}</div></div>
   <div class="d-flex gap-2 flex-wrap">
    {% if p.connector in ('odoo','agent') %}<form method="post" action="/projects/{{ p.id }}/sync"><button class="btn btn-brand btn-sm"><i class="bi bi-arrow-repeat"></i> مزامنة الآن</button></form>{% endif %}
-   {% if p.connector=='agent' %}<a href="/projects/{{ p.id }}/mappings" class="btn btn-outline-secondary btn-sm"><i class="bi bi-diagram-3"></i> ربط البيانات</a>
+   {% if p.connector=='agent' %}<a href="/projects/{{ p.id }}/smart" class="btn btn-brand btn-sm"><i class="bi bi-cpu"></i> قارئ المنظومة</a> <a href="/projects/{{ p.id }}/mappings" class="btn btn-outline-secondary btn-sm"><i class="bi bi-diagram-3"></i> ربط البيانات</a>
    <a href="/projects/{{ p.id }}/agent" class="btn btn-outline-secondary btn-sm"><i class="bi bi-pc-display"></i> الوكيل</a>{% endif %}
    <a href="/reports?g=p{{ p.id }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-file-earmark-bar-graph"></i> التقارير</a>
    <a href="/projects/{{ p.id }}/import" class="btn btn-outline-secondary btn-sm"><i class="bi bi-upload"></i> رفع ملف</a>
