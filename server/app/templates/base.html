@@ -3,87 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0E2A28">
+<meta name="theme-color" content="#6B4763">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="المرصد">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>{% block title %}{{ APP_NAME }}{% endblock %}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>{% block title %}{{ sec_title or APP_NAME }}{% endblock %}</title>
 <link href="/static/vendor/cairo.css" rel="stylesheet">
 <link href="/static/vendor/bootstrap.rtl.min.css" rel="stylesheet">
 <link href="/static/vendor/icons/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/static/style.css?v=2" rel="stylesheet">
-<script src="/static/vendor/chart.umd.min.js"></script>
+<link href="/static/style.css?v=4" rel="stylesheet">
 </head>
 <body>
 {% set ng = cur_g or '' %}
 {% set path = request.url.path %}
 {% set mod = request.query_params.get('module', '') %}
 {% set rpt = request.query_params.get('report', '') %}
-<div class="layout">
-  <aside class="side" id="side">
-    <div class="logo"><span class="logo-mark"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0E2A28" stroke-width="2.6" stroke-linecap="round"><path d="M4 18 9 12l4 3 7-9"/></svg></span> {{ APP_NAME }}</div>
-
-    <form method="get" action="/scope" class="scope">
-      <label for="scope-sel">الشركة</label>
-      <select id="scope-sel" name="g" onchange="this.form.submit()">
-        {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == ng }}>{{ grp.name }}</option>{% endfor %}
-        {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == ng }}>{{ np.name }}</option>{% endfor %}
-      </select>
-      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
-    </form>
-
-    <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
-    <a href="/reports/view?g={{ ng }}&module=sales" class="{{ 'active' if mod == 'sales' }}"><i class="bi bi-graph-up"></i> المبيعات</a>
-    <a href="/reports/view?g={{ ng }}&module=purchases" class="{{ 'active' if mod == 'purchases' or rpt == 'invoice_track' or path == '/reports/doc' }}"><i class="bi bi-receipt"></i> المشتريات والفواتير</a>
-    <a href="/reports/view?g={{ ng }}&module=stock" class="{{ 'active' if mod == 'stock' or path == '/reports/item' }}"><i class="bi bi-box-seam"></i> المخزون والأصناف</a>
-    <a href="/reports/view?g={{ ng }}&module=receivables" class="{{ 'active' if mod in ('receivables', 'payables', 'internal', 'adjustments') or path == '/reports/statement' }}"><i class="bi bi-people"></i> الحسابات والكشوفات</a>
-    <a href="/reports/view?g={{ ng }}&module=cash" class="{{ 'active' if mod in ('cash', 'expenses') }}"><i class="bi bi-safe"></i> الخزينة والإذونات</a>
-    <a href="/reports/view?g={{ ng }}&module=income" class="{{ 'active' if mod in ('income', 'cashflow', 'balance') }}"><i class="bi bi-journal-text"></i> القوائم المالية</a>
-    <a href="/reports/view?g={{ ng }}&module=controls" class="{{ 'active' if mod == 'controls' }}"><i class="bi bi-shield-check"></i> الرقابة الداخلية</a>
-    <a href="/reports?g={{ ng }}" class="{{ 'active' if path == '/reports' }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
-
-    <div class="sec">المشاريع والبيانات</div>
-    {% for np in nav_projects or [] %}
-      <a href="/projects/{{ np.id }}" class="{{ 'active' if path.startswith('/projects/' ~ np.id) }}">
-        <span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>
-    {% endfor %}
-    <a href="/projects/new"><i class="bi bi-plus-circle"></i> مشروع جديد</a>
-    <div class="sec">النظام</div>
-    <a href="/settings" class="{{ 'active' if path == '/settings' }}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
-    <a href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
-  </aside>
-  <div class="side-shade" id="shade" onclick="document.body.classList.remove('menu-open')"></div>
-
-  <div class="wrap">
-    <header class="topbar">
-      <button class="menu-btn" aria-label="القائمة" onclick="document.body.classList.toggle('menu-open')"><i class="bi bi-list"></i></button>
-      <form class="search" action="/search" method="get" role="search" autocomplete="off">
-        <label for="gq" class="visually-hidden">بحث</label>
-        <i class="bi bi-search" aria-hidden="true"></i>
-        <input id="gq" name="q" placeholder="ابحث عن فاتورة، صنف، مورد أو زبون…" value="{{ request.query_params.get('q', '') if path == '/search' else '' }}">
-        <input type="hidden" name="g" value="{{ ng }}">
-        <div class="search-list" id="gq-list"></div>
-      </form>
-      <a class="scope-chip" href="/reports?g={{ ng }}" title="الشركة المختارة"><i class="bi bi-building"></i> {{ cur_g_name }}</a>
-    </header>
-    <main class="main">
-      {% block content %}{% endblock %}
-    </main>
+<div class="loadbar" id="loadbar" aria-hidden="true"></div>
+<header class="nb">
+  <button class="nb-burger" aria-label="القائمة" onclick="document.body.classList.toggle('menu-open')"><i class="bi bi-list"></i></button>
+  <a class="nb-apps" href="/" aria-label="كل الأقسام" title="كل الأقسام"><i class="bi bi-grid-3x3-gap-fill"></i></a>
+  <a class="nb-title" href="{{ ('/reports/view?g=' ~ ng ~ '&section=' ~ cur_sec) if cur_sec else '/' }}">{{ sec_title or APP_NAME }}</a>
+  <nav class="nb-menu" aria-label="قائمة القسم">
+    {% for t, k in sec_menu %}<a href="/reports/view?g={{ ng }}&section={{ cur_sec }}&sel={{ k }}" class="{{ 'on' if rpt == k or request.query_params.get('sel') == k }}">{{ t }}</a>{% endfor %}
+    {% if cur_sec %}<a href="/reports/view?g={{ ng }}&section={{ cur_sec }}" class="{{ 'on' if path == '/reports/view' and not rpt and not request.query_params.get('sel') }}">كل تقارير القسم</a>{% endif %}
+  </nav>
+  <span class="nb-sp"></span>
+  <form class="search" action="/search" method="get" role="search" autocomplete="off">
+    <label for="gq" class="visually-hidden">بحث</label>
+    <i class="bi bi-search" aria-hidden="true"></i>
+    <input id="gq" name="q" placeholder="ابحث: فاتورة، صنف، زبون…" value="{{ request.query_params.get('q', '') if path == '/search' else '' }}">
+    <input type="hidden" name="g" value="{{ ng }}">
+    <div class="search-list" id="gq-list"></div>
+  </form>
+  <form method="get" action="/scope" class="nb-scope">
+    <i class="bi bi-building" aria-hidden="true"></i>
+    <label for="scope-sel" class="visually-hidden">الشركة</label>
+    <select id="scope-sel" name="g" onchange="this.form.submit()">
+      {% for grp in nav_groups or [] %}<option value="{{ grp.id }}" {{ 'selected' if grp.id == ng }}>{{ grp.name }}</option>{% endfor %}
+      {% for np in nav_projects or [] %}<option value="p{{ np.id }}" {{ 'selected' if ('p' ~ np.id) == ng }}>{{ np.name }}</option>{% endfor %}
+    </select>
+    <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+  </form>
+  <div class="dropdown">
+    <button class="nb-user" data-bs-toggle="dropdown" aria-label="الحساب والإعدادات" aria-expanded="false"><i class="bi bi-person-fill"></i></button>
+    <div class="dropdown-menu dropdown-menu-start">
+      <h6 class="dropdown-header">المشاريع والربط</h6>
+      {% for np in nav_projects or [] %}<a class="dropdown-item" href="/projects/{{ np.id }}"><span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>{% endfor %}
+      <a class="dropdown-item" href="/projects/new"><i class="bi bi-plus-circle"></i> مشروع جديد</a>
+      <div class="dropdown-divider"></div>
+      <a class="dropdown-item" href="/reports?g={{ ng }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
+      <a class="dropdown-item" href="/settings"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+      <a class="dropdown-item" href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
+    </div>
   </div>
-</div>
+</header>
+{% if sec_menu %}<nav class="nb-sub" aria-label="قائمة القسم">{% for t, k in sec_menu %}<a href="/reports/view?g={{ ng }}&section={{ cur_sec }}&sel={{ k }}" class="{{ 'on' if rpt == k or request.query_params.get('sel') == k }}">{{ t }}</a>{% endfor %}</nav>{% endif %}
 
-<nav class="bottom-nav" aria-label="التنقل">
-  <a href="/" class="{{ 'on' if path == '/' }}"><i class="bi bi-house"></i>الرئيسية</a>
-  <a href="/reports/view?g={{ ng }}&module=sales" class="{{ 'on' if mod == 'sales' }}"><i class="bi bi-graph-up"></i>المبيعات</a>
-  <a href="/reports/view?g={{ ng }}&module=purchases" class="{{ 'on' if mod == 'purchases' }}"><i class="bi bi-receipt"></i>المشتريات</a>
-  <a href="/reports/view?g={{ ng }}&module=stock" class="{{ 'on' if mod == 'stock' }}"><i class="bi bi-box-seam"></i>المخزون</a>
-  <a href="/reports/view?g={{ ng }}&module=receivables" class="{{ 'on' if mod in ('receivables','payables') }}"><i class="bi bi-people"></i>الحسابات</a>
-</nav>
+<aside class="drawer" id="side" aria-label="الأقسام">
+  <div class="dr-head"><i class="bi bi-grid-3x3-gap-fill"></i> {{ APP_NAME }}</div>
+  <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
+  {% for k, v in SECTIONS.items() %}<a href="/reports/view?g={{ ng }}&section={{ k }}" class="{{ 'active' if cur_sec == k }}"><i class="bi {{ v.icon }}" style="color:{{ SECTION_COLOR[k] }}"></i> {{ v.title }}</a>{% endfor %}
+  <div class="sec">المشاريع والربط</div>
+  {% for np in nav_projects or [] %}<a href="/projects/{{ np.id }}" class="{{ 'active' if path.startswith('/projects/' ~ np.id) }}"><span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>{% endfor %}
+  <div class="sec">النظام</div>
+  <a href="/reports?g={{ ng }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
+  <a href="/settings" class="{{ 'active' if path == '/settings' }}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+  <a href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
+</aside>
+<div class="side-shade" onclick="document.body.classList.remove('menu-open')"></div>
+
+<main class="main">
+  {% block content %}{% endblock %}
+</main>
 
 <script src="/static/vendor/bootstrap.bundle.min.js"></script>
 <script>
@@ -115,6 +109,26 @@
 })();
 </script>
 {% block scripts %}{% endblock %}
+<script>
+(function(){
+  // a thin bar the moment a page is asked for, so every tap answers at once
+  const bar=document.getElementById('loadbar');
+  const go=()=>{bar.classList.remove('done');void bar.offsetWidth;bar.classList.add('on');};
+  document.addEventListener('click',e=>{const a=e.target.closest('a[href]');
+    if(!a||a.target==='_blank'||e.ctrlKey||e.metaKey||e.shiftKey||a.hasAttribute('download'))return;
+    const u=new URL(a.href,location.href); if(u.origin!==location.origin||u.hash&&u.pathname===location.pathname)return;
+    if(/export\.(xlsx|docx|pdf)/.test(u.pathname))return; go();});
+  document.addEventListener('submit',e=>{if(!e.defaultPrevented&&e.target.target!=='_blank')go();});
+  window.addEventListener('pageshow',()=>{bar.classList.remove('on');bar.classList.add('done');});
+  // prepare the next page while the finger or mouse rests on a link
+  const seen=new Set(); let tmr;
+  const pre=a=>{const u=new URL(a.href,location.href);
+    if(u.origin!==location.origin||seen.has(u.href)||/export\.|logout|\/scope|\/recon|\/sync|print/.test(u.pathname+u.search))return;
+    seen.add(u.href); const l=document.createElement('link'); l.rel='prefetch'; l.href=u.href; document.head.appendChild(l);};
+  document.addEventListener('mouseover',e=>{const a=e.target.closest('a[href]'); if(!a)return; clearTimeout(tmr); tmr=setTimeout(()=>pre(a),90);},{passive:true});
+  document.addEventListener('touchstart',e=>{const a=e.target.closest('a[href]'); if(a)pre(a);},{passive:true});
+})();
+</script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}</script>
 </body>
 </html>

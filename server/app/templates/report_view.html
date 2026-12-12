@@ -1,32 +1,35 @@
 {% extends "base.html" %}
 {% block content %}
-{% if section %}<nav class="rv-crumb"><a href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}"><i class="bi bi-chevron-right"></i> {{ sec_title }}</a>{% if keep.report %} <span>›</span> {{ heading }}{% endif %}</nav>{% endif %}
-<div class="top">
-  <div><h1>{{ heading }}</h1>
-    {% if rdesc %}<div class="sub">{{ rdesc }}</div>{% endif %}
-    <div class="rv-chosen">
-      <span><i class="bi bi-building"></i> {{ sc.name }}</span>
-      <span><i class="bi bi-calendar3"></i> {% if asof %}كما في {{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
-      {% if not asof and (gran_on or not keep.report) %}<span><i class="bi bi-bar-chart-steps"></i> {{ GRANS[sc.gran] }}</span>{% endif %}
-      {% for k, v in flt or [] %}<span class="rv-f"><i class="bi bi-funnel"></i> {{ k }}{% if v and v != '1' %}: {{ v }}{% endif %}</span>{% endfor %}
-      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','item','party','qty','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+<div class="cp">
+  <div class="cp-row">
+    <div style="flex:1;min-width:220px">
+      {% if section %}<div class="rv-crumb"><a href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}">{{ sec_title }}</a> <span>/</span></div>{% endif %}
+      <h1>{{ heading }}</h1>
+      {% if rdesc %}<div class="small" style="color:var(--muted)">{{ rdesc }}</div>{% endif %}
     </div>
-  </div>
-  <div class="d-flex gap-2 flex-wrap rv-tools align-items-start">
-    <details class="rv-quick"><summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-calendar-range"></i> تعديل سريع للفترة</summary><form class="d-flex gap-1 align-items-center flex-wrap rv-form mt-2" method="get">
-      {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-      <input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm rv-date">
-      <input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm rv-date">
-      <select name="gran" class="form-select form-select-sm rv-gran">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select>
-      <button class="btn btn-sm btn-brand">عرض</button>
-    </form></details>
     {% if keep.report == 'recon_balances' %}<a class="btn btn-sm btn-outline-secondary" href="/recon/run?g={{ sc.group.id }}"><i class="bi bi-arrow-repeat"></i> افحص الآن</a>{% endif %}
     {% if not single %}<div class="rv-exp">
       <a class="btn btn-sm btn-outline-secondary" href="/reports/export.xlsx?{{ qs }}" title="ملف Excel"><i class="bi bi-file-earmark-excel" style="color:#1D6F42"></i> Excel</a>
       <a class="btn btn-sm btn-outline-secondary" href="/reports/export.docx?{{ qs }}" title="ملف Word"><i class="bi bi-file-earmark-word" style="color:#2B579A"></i> Word</a>
       <a class="btn btn-sm btn-brand" href="/reports/print?{{ qs }}&auto=1" target="_blank" title="يفتح فوراً — احفظه PDF أو اطبعه"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
     </div>{% endif %}
-    
+  </div>
+  <div class="cp-row">
+    <div class="rv-chosen">
+      <i class="bi bi-funnel" style="color:var(--muted)" aria-hidden="true"></i>
+      <span><b>الشركة</b> {{ sc.name }}</span>
+      <span><b>{{ 'كما في' if asof else 'الفترة' }}</b> {% if asof %}{{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
+      {% if not asof and (gran_on or not keep.report) %}<span><b>التجميع</b> {{ GRANS[sc.gran] }}</span>{% endif %}
+      {% for k, v in flt or [] %}<span class="rv-f"><b>{{ k }}</b>{% if v and v != '1' %} {{ v }}{% endif %}</span>{% endfor %}
+      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','item','party','qty','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+    </div>
+    <details class="rv-quick"><summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-calendar-range"></i> الفترة</summary><form class="d-flex gap-1 align-items-center flex-wrap rv-form mt-2" method="get">
+      {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <input type="date" name="start" value="{{ sc.start }}" class="form-control form-control-sm rv-date" aria-label="من">
+      <input type="date" name="end" value="{{ sc.end }}" class="form-control form-control-sm rv-date" aria-label="إلى">
+      <select name="gran" class="form-select form-select-sm rv-gran" aria-label="التجميع">{% for k, v in GRANS.items() %}<option value="{{ k }}" {{ 'selected' if k == sc.gran }}>{{ v }}</option>{% endfor %}</select>
+      <button class="btn btn-sm btn-brand">عرض</button>
+    </form></details>
   </div>
 </div>
 {% for mt, reps in sections %}{% for r in reps %}
@@ -36,15 +39,15 @@
   <a class="btn btn-sm btn-outline-secondary" href="/reports/export.docx?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}">Word</a>
   <a class="btn btn-sm btn-outline-secondary" href="/reports/print?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}&auto=1" target="_blank">PDF</a>{% endif %}</div></div>
   <div class="small text-muted mb-2">{{ r.subtitle }}</div>{% endif %}
-  {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid #E2E6EA;border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
+  {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid var(--line);border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
   {% if r.chart and r.rows %}<div class="mb-3 rv-chart" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% if r.rows %}
-  <div class="scroll" style="max-height:620px"><table class="tbl">
+  <div class="scroll rv-scroll"><table class="tbl">
     <thead style="position:sticky;top:0;background:#fff"><tr>{% for c in r.columns %}<th class="{{ 'num' if c.kind != 'text' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in r.rows[:1000] %}{% set st = r.styles[loop.index0] if r.styles|length > loop.index0 else '' %}
-      <tr style="{% if st in ('sub','total') %}font-weight:700;background:{{ '#E3F4EF' if st=='total' else '#F2F6F9' }}{% elif st=='head' %}font-weight:700;color:var(--brand){% elif st=='pct' %}color:var(--muted){% elif st=='warn' %}background:#FDECEA;color:#8C1D18{% endif %}">
+      <tr style="{% if st in ('sub','total') %}font-weight:700;background:{{ '#F1F1F4' if st=='total' else '#F6F6F8' }}{% elif st=='head' %}font-weight:700;color:var(--brand){% elif st=='pct' %}color:var(--muted){% elif st=='warn' %}background:#FDECEA;color:#8C1D18{% endif %}">
       {% for c in r.columns %}{% set v = row[loop.index0] %}<td class="{{ 'num' if c.kind != 'text' }}">{% if r.key.startswith('vouchers') and loop.first and v %}<a href="/reports/voucher?g={{ sc.group.id }}&doc={{ v|urlencode }}" target="_blank">{{ v }}</a>{% elif v and st not in ('sub','total','head') and c.label in DOC_LABELS and v != 'رصيد أول المدة' %}<a href="/reports/doc?g={{ sc.group.id }}&doc={{ v|urlencode }}">{{ v }}</a>{% elif v and st not in ('sub','total','head') and c.label in PARTY_LABELS and v not in NO_PARTY %}<a href="/reports/statement?g={{ sc.group.id }}&party={{ v|urlencode }}" title="كشف حساب">{{ v }}</a>{% elif c.label == 'الصنف' and v and st not in ('sub','total','head') %}<a href="/reports/item?g={{ sc.group.id }}&item={{ v|urlencode }}&{{ qs_nog }}">{{ v }}</a>{% else %}{{ fmt(v, 'pct' if (st=='pct' and not loop.first) else c.kind) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
-      {% if r.total %}<tr style="font-weight:700;background:#E3F4EF">{% for c in r.columns %}<td class="{{ 'num' if c.kind != 'text' }}">{{ fmt(r.total[loop.index0], c.kind) }}</td>{% endfor %}</tr>{% endif %}
+      {% if r.total %}<tr style="font-weight:700;background:#F1F1F4">{% for c in r.columns %}<td class="{{ 'num' if c.kind != 'text' }}">{{ fmt(r.total[loop.index0], c.kind) }}</td>{% endfor %}</tr>{% endif %}
     </tbody></table></div>
   {% else %}<div class="text-muted">لا توجد بيانات لهذه الفترة.</div>{% endif %}
   {% for n in r.notes %}<div class="small text-muted mt-2">• {{ n }}</div>{% endfor %}

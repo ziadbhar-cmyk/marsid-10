@@ -1,30 +1,38 @@
 {% extends "base.html" %}
 {% block content %}
 {% set d = dash %}
-<div class="top hello">
-  <div><div class="sub">{{ now.strftime('%d/%m/%Y') }} · {{ gname }}</div>
-  <h1>{{ 'صباح الخير' if now.hour < 13 else 'مساء الخير' }}</h1></div>
-  <div class="d-flex gap-2 flex-wrap">
-    <a href="/reports/export.pdf?g={{ g }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf"></i> التقرير الكامل PDF</a>
-  </div>
-</div>
+<button class="home-search" type="button" onclick="const i=document.getElementById('gq');i.focus();" aria-label="بحث">
+  <i class="bi bi-search"></i> ابحث في كل شي: فاتورة، صنف، زبون، مورد، خزينة…</button>
+
+<nav class="apps" aria-label="الأقسام">
+  {% for k, v in SECTIONS.items() %}
+  <a class="app" href="/reports/view?g={{ g }}&section={{ k }}"><span class="ic" style="background:{{ SECTION_COLOR[k] }}"><i class="bi {{ v.icon }}"></i></span>{{ v.title }}</a>
+  {% endfor %}
+  <a class="app" href="/reports?g={{ g }}"><span class="ic" style="background:#0E7C66"><i class="bi bi-file-earmark-bar-graph"></i></span>كل التقارير</a>
+  <a class="app" href="{{ ('/projects/' ~ (nav_projects[0].id)) if nav_projects else '/projects/new' }}"><span class="ic" style="background:#3D6CB9"><i class="bi bi-hdd-network"></i></span>الربط والبيانات</a>
+  <a class="app" href="/settings"><span class="ic" style="background:#5B6472"><i class="bi bi-sliders"></i></span>الإعدادات</a>
+</nav>
 
 {% if d %}
-<div class="row g-3 mb-3">
-  <div class="col-6 col-lg"><div class="kcard"><div class="l">مبيعات اليوم</div><div class="v">{{ d.today|money }}</div>
-    <div class="s">{% if d.vs_week is not none %}<span class="{{ 'up' if d.vs_week >= 0 else 'down' }}">{{ '▲' if d.vs_week >= 0 else '▼' }} {{ '%.0f'|format((d.vs_week|abs) * 100) }}%</span> عن نفس اليوم الأسبوع الماضي{% else %}{{ d.today_n }} فاتورة{% endif %}</div></div></div>
-  <div class="col-6 col-lg"><div class="kcard"><div class="l">مبيعات الشهر</div><div class="v">{{ d.mtd|money }}</div>
-    <div class="s">ربح {{ d.mtd_profit|money }}{% if d.vs_pm is not none %} · <span class="{{ 'up' if d.vs_pm >= 0 else 'down' }}">{{ '▲' if d.vs_pm >= 0 else '▼' }} {{ '%.0f'|format((d.vs_pm|abs) * 100) }}%</span>{% endif %}</div></div></div>
-  <div class="col-6 col-lg"><div class="kcard"><div class="l">الخزينة والمصارف</div><div class="v">{{ d.cash|money }}</div>
-    <div class="s">اليوم: مقبوض {{ d.cash_in|money }} · مدفوع {{ d.cash_out|money }}</div></div></div>
-  <div class="col-6 col-lg"><div class="kcard"><div class="l">ديون على الزبائن</div><div class="v">{{ d.rec|money }}</div>
-    <div class="s">{% if d.rec_old %}<span style="color:var(--warn)">{{ d.rec_old|money }} فوق 180 يوم</span>{% else %}&nbsp;{% endif %}</div></div></div>
-  <div class="col-6 col-lg"><div class="kcard"><div class="l">مستحق للموردين</div><div class="v">{{ d.sup|money }}</div>
-    <div class="s">{% if d.top_sup %}أكبرهم {{ d.top_sup[0] }}{% endif %}</div></div></div>
-  <div class="col-6 col-lg"><div class="kcard dark"><div class="l">قيمة المخزون بالتكلفة</div><div class="v">{{ d.stock|money }}</div>
-    <div class="s">{% for u, v in d.stock_units %}{{ u.split('—')[-1].strip() }} {% if v|abs >= 1000000 %}{{ (v / 1000000)|round(2) }} م{% else %}{{ fmt_money(v) }}{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div></div></div>
+<div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-2">
+  <div><div class="top sub m-0" style="color:var(--muted);font-size:13px">{{ now.strftime('%d/%m/%Y') }} · {{ gname }}</div>
+  <h2 style="font-size:18px;font-weight:700;margin:0">{{ 'صباح الخير' if now.hour < 13 else 'مساء الخير' }} — هذي أرقام اليوم</h2></div>
+  <a href="/reports/export.pdf?g={{ g }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf"></i> التقرير الكامل PDF</a>
 </div>
-
+<div class="row g-2 mb-3">
+  <div class="col-6 col-lg"><a class="kcard" href="/reports/view?g={{ g }}&report=sales_day"><div class="l">مبيعات اليوم</div><div class="v">{{ d.today|money }}</div>
+    <div class="s">{% if d.vs_week is not none %}<span class="{{ 'up' if d.vs_week >= 0 else 'down' }}">{{ '▲' if d.vs_week >= 0 else '▼' }} {{ '%.0f'|format((d.vs_week|abs) * 100) }}%</span> عن نفس اليوم الأسبوع اللي فات{% else %}{{ d.today_n }} فاتورة{% endif %}</div></a></div>
+  <div class="col-6 col-lg"><a class="kcard" href="/reports/view?g={{ g }}&report=sales_month"><div class="l">مبيعات الشهر</div><div class="v">{{ d.mtd|money }}</div>
+    <div class="s">ربح {{ d.mtd_profit|money }}{% if d.vs_pm is not none %} · <span class="{{ 'up' if d.vs_pm >= 0 else 'down' }}">{{ '▲' if d.vs_pm >= 0 else '▼' }} {{ '%.0f'|format((d.vs_pm|abs) * 100) }}%</span>{% endif %}</div></a></div>
+  <div class="col-6 col-lg"><a class="kcard" href="/reports/view?g={{ g }}&report=cash_accounts"><div class="l">الخزينة والمصارف</div><div class="v">{{ d.cash|money }}</div>
+    <div class="s">اليوم: مقبوض {{ d.cash_in|money }} · مدفوع {{ d.cash_out|money }}</div></a></div>
+  <div class="col-6 col-lg"><a class="kcard" href="/reports/view?g={{ g }}&report=receivables"><div class="l">ديون على الزبائن</div><div class="v">{{ d.rec|money }}</div>
+    <div class="s">{% if d.rec_old %}<span style="color:var(--warn)">{{ d.rec_old|money }} فوق 180 يوم</span>{% else %}&nbsp;{% endif %}</div></a></div>
+  <div class="col-6 col-lg"><a class="kcard" href="/reports/view?g={{ g }}&report=payables"><div class="l">مستحق للموردين</div><div class="v">{{ d.sup|money }}</div>
+    <div class="s">{% if d.top_sup %}أكبرهم {{ d.top_sup[0] }}{% endif %}</div></a></div>
+  <div class="col-6 col-lg"><a class="kcard dark" href="/reports/view?g={{ g }}&report=stock_units"><div class="l">قيمة المخزون بالتكلفة</div><div class="v">{{ d.stock|money }}</div>
+    <div class="s">{% for u, v in d.stock_units %}{{ u.split('—')[-1].strip() }} {% if v|abs >= 1000000 %}{{ (v / 1000000)|round(2) }} م{% else %}{{ fmt_money(v) }}{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div></a></div>
+</div>
 <div class="row g-3 mb-3">
   <div class="col-lg-8"><div class="card h-100"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><h5 class="m-0">المبيعات والربح — آخر 6 شهور</h5>
@@ -60,7 +68,7 @@
 </div></div>
 {% endif %}
 
-<div class="card"><div class="card-body"><h5>كل الأنشطة</h5>
+<div class="card"><div class="card-body"><h5>حالة الربط لكل نشاط</h5>
 <div class="table-responsive"><table class="tbl" style="min-width:760px">
 <tr><th>المشروع</th><th class="num">اليوم</th><th class="num">الشهر</th><th>مقارنة بالشهر الماضي</th><th class="num">ديون العملاء</th><th>آخر مزامنة</th><th>الحالة</th></tr>
 {% for r in ov.rows %}{% set p = r.p %}{% set k = r.k %}
@@ -75,13 +83,14 @@
 {% endfor %}</table></div></div></div>
 {% endblock %}
 {% block scripts %}
+<script src="/static/vendor/chart.umd.min.js"></script>
 {% if dash %}
 <script>
-Chart.defaults.font.family = 'IBM Plex Sans Arabic, Cairo'; Chart.defaults.color = '#5C6B68';
+Chart.defaults.font.family = 'Cairo'; Chart.defaults.color = '#5F6670';
 const D = {{ dash.chart|tojson }};
 new Chart(document.getElementById('ch'), {type: 'bar', data: {labels: D.map(x => x.m), datasets: [
-  {label: 'المبيعات', data: D.map(x => Math.round(x.sales)), backgroundColor: '#2FA38F', borderRadius: 6},
-  {label: 'الربح', data: D.map(x => Math.round(x.profit)), backgroundColor: '#0F5E59', borderRadius: 6}]},
+  {label: 'المبيعات', data: D.map(x => Math.round(x.sales)), backgroundColor: '#0B7F84', borderRadius: 6},
+  {label: 'الربح', data: D.map(x => Math.round(x.profit)), backgroundColor: '#6B4763', borderRadius: 6}]},
   options: {plugins: {legend: {position: 'bottom'}}, scales: {y: {beginAtZero: true, grid: {color: '#EEF1EF'}}, x: {grid: {display: false}}}}});
 </script>
 {% endif %}

@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0E2A28">
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#6B4763">
 <title>دخول — {{ APP_NAME }}</title>
 <link href="/static/vendor/cairo.css" rel="stylesheet">
 <link href="/static/vendor/bootstrap.rtl.min.css" rel="stylesheet">
 <link href="/static/vendor/icons/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/static/style.css" rel="stylesheet"></head>
-<body style="background:#10241e">
+<link href="/static/style.css?v=4" rel="stylesheet"></head>
+<body style="background:linear-gradient(180deg,#6B4763 0,#6B4763 46%,#F3F2F4 46%)">
 <div class="d-flex align-items-center justify-content-center" style="min-height:100vh">
-  <form method="post" action="/login" class="card" style="width:360px">
+  <form method="post" action="/login" class="card" style="width:min(380px,92vw);box-shadow:0 14px 40px rgba(0,0,0,.18);border:0;border-radius:10px">
     <div class="card-body p-4">
-      <div class="text-center mb-3"><i class="bi bi-broadcast" style="font-size:36px;color:#0F6E56"></i>
+      <div class="text-center mb-3"><span style="display:inline-grid;place-items:center;width:58px;height:58px;border-radius:14px;background:#6B4763;color:#fff;font-size:28px"><i class="bi bi-graph-up-arrow"></i></span>
         <h4 class="fw-bold mt-1">{{ APP_NAME }}</h4><div class="text-muted small">متابعة كل أنشطتك من مكان واحد</div></div>
       {% if error %}<div class="alert alert-danger py-2 small">{{ error }}</div>{% endif %}
       <input type="hidden" name="next" value="{{ next }}">

@@ -3,41 +3,76 @@
 {% set g = sc.group.id %}
 {% set titles = {'purchases': 'فاتورة شراء', 'sales': ('مردود بيع' if d.ds == 'sales' and d.totals.amount < 0 else 'فاتورة بيع'), 'adjustments': 'إيصال تعديل', 'expenses': 'مصروف', 'stock_moves': 'حركة مخزون'} %}
 <style>
-.doc-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
-.doc-head .f{background:#fff;border:1px solid #E2E6EA;border-radius:8px;padding:8px 12px}
-.doc-head .l{font-size:12px;color:#5B6B78}.doc-head .v{font-size:15px;font-weight:700}
+.sheet{background:#fff;border:1px solid var(--line);border-radius:6px;max-width:1240px;margin:0 auto}
+.sheet .card{border:0;margin:0!important;background:transparent}.sheet .card-body{padding:4px 0 12px}
+.sheet-bar{display:flex;align-items:stretch;justify-content:space-between;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.smart{display:flex;flex-wrap:wrap}
+.smart a{display:flex;align-items:center;gap:10px;padding:8px 16px;border-inline-end:1px solid var(--line);color:var(--ink);min-width:132px}
+.smart a:hover{background:#F7F7F9;color:var(--ink)}
+.smart i{font-size:21px;color:var(--muted)}
+.smart b{display:block;font-size:15px;line-height:1.2}.smart small{display:block;font-size:12px;color:var(--muted)}
+.sm-ring{--p:0;width:30px;height:30px;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--p)*1%),#E7E8EC 0);-webkit-mask:radial-gradient(circle,transparent 9px,#000 10px);mask:radial-gradient(circle,transparent 9px,#000 10px);flex:none}
+.status{display:flex;align-items:center;padding:8px 14px;gap:0}
+.status span{background:#EEF0F3;color:var(--muted);font-size:13px;padding:5px 16px 5px 20px;clip-path:polygon(100% 0,10px 0,0 50%,10px 100%,100% 100%,calc(100% - 10px) 50%);margin-inline-start:-6px;white-space:nowrap}
+.status span:first-child{clip-path:polygon(100% 0,10px 0,0 50%,10px 100%,100% 100%);margin:0}
+.status span.on{background:var(--brand);color:#fff;font-weight:700}
+.sheet-body{padding:16px 26px 10px}
+.sheet-kind{font-size:13px;color:var(--muted)}
+.sheet-title{font-size:27px;font-weight:700;margin:0 0 12px}
+.doc-head{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:46px;margin-bottom:14px}
+.doc-head .f{display:flex;gap:12px;padding:5px 0;border-bottom:1px solid var(--line-2)}
+.doc-head .l{width:140px;flex:none;font-size:14px;font-weight:700;color:var(--ink)}.doc-head .v{font-size:14.5px;font-weight:400}
 .kp{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 14px}
-.kp .t{background:#fff;border:1px solid #E2E6EA;border-top:3px solid #0F766E;border-radius:8px;padding:8px 14px;min-width:160px}
+.kp .t{background:#FAFAFB;border:1px solid var(--line);border-top:3px solid var(--brand);border-radius:6px;padding:7px 14px;min-width:150px}
 .kp .t.o{border-top-color:#E07B39}.kp .t.b{border-top-color:#2F5D8A}
-.kp .l{font-size:12px;color:#5B6B78}.kp .v{font-size:19px;font-weight:700;direction:ltr;text-align:right}
-.tabs-bar{display:flex;gap:4px;border-bottom:2px solid #E2E6EA;margin:6px 0 14px;flex-wrap:wrap}
-.tabs-bar button{border:0;background:none;padding:9px 16px;font-weight:600;color:#5B6B78;border-bottom:3px solid transparent;margin-bottom:-2px}
-.tabs-bar button.on{color:#0F5E59;border-bottom-color:#0F5E59}
-.tabs-bar .cnt{background:#EEF2F1;border-radius:10px;padding:0 7px;font-size:12px;margin-inline-start:4px}
+.kp .l{font-size:12px;color:var(--muted)}.kp .v{font-size:19px;font-weight:700;direction:ltr;text-align:right}
+.tabs-bar{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:8px 0 12px;flex-wrap:wrap}
+.tabs-bar button{border:1px solid transparent;background:none;padding:8px 16px;font-weight:600;color:var(--muted);border-radius:5px 5px 0 0;margin-bottom:-1px}
+.tabs-bar button.on{color:var(--ink);border-color:var(--line);border-bottom-color:#fff;background:#fff;font-weight:700}
+.tabs-bar .cnt{background:var(--brand-2);border-radius:10px;padding:0 7px;font-size:12px;margin-inline-start:4px}
 .pane{display:none}.pane.on{display:block}
 .trk-top{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.ring{--p:0;width:120px;height:120px;border-radius:50%;background:conic-gradient(#2FA38F calc(var(--p)*1%),#E6ECEB 0);display:grid;place-items:center}
+.ring{--p:0;width:120px;height:120px;border-radius:50%;background:conic-gradient(var(--accent) calc(var(--p)*1%),#E7E8EC 0);display:grid;place-items:center}
 .ring>div{width:92px;height:92px;border-radius:50%;background:#fff;display:grid;place-items:center;text-align:center}
-.ring b{font-size:22px;color:#0F5E59}.ring small{display:block;font-size:11px;color:#5B6B78}
+.ring b{font-size:22px;color:var(--brand)}.ring small{display:block;font-size:11px;color:var(--muted)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
 .chips button{border:1px solid #D5DDDB;background:#fff;border-radius:16px;padding:3px 12px;font-size:13px}
-.chips button.on{background:#0F5E59;color:#fff;border-color:#0F5E59}
+.chips button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
 .st{font-size:12px;border-radius:10px;padding:1px 8px;white-space:nowrap}
-.st.dead{background:#FDECEA;color:#B3261E}.st.slow{background:#FFF4E0;color:#A15C00}.st.done{background:#E3F4EF;color:#0F5E59}.st.mid{background:#EEF2F8;color:#2F5D8A}
-.minibar{height:6px;background:#E6ECEB;border-radius:4px;min-width:70px}.minibar i{display:block;height:6px;border-radius:4px;background:#2FA38F}
-tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
-@media print{.pane{display:block!important}.no-print,nav,header,.sidebar{display:none!important}body{background:#fff}.card{border:0;box-shadow:none}}
+.st.dead{background:#FDECEA;color:#B3261E}.st.slow{background:#FFF4E0;color:#A15C00}.st.done{background:var(--accent-2);color:var(--brand)}.st.mid{background:#EEF2F8;color:#2F5D8A}
+.minibar{height:6px;background:#E7E8EC;border-radius:4px;min-width:70px}.minibar i{display:block;height:6px;border-radius:4px;background:var(--accent)}
+tr.sum td{font-weight:700;background:var(--accent-2);border-top:2px solid var(--brand)}
+@media(max-width:900px){.doc-head{grid-template-columns:1fr}.sheet-body{padding:12px 14px}.smart a{min-width:0;flex:1 1 45%;border-bottom:1px solid var(--line)}.status{overflow-x:auto}.sheet{margin:0 -10px;border-radius:0}}
+@media print{.cp,.sheet-bar{display:none!important}.pane{display:block!important}.no-print,nav,header,.sidebar{display:none!important}body{background:#fff}.card{border:0;box-shadow:none}}
 </style>
-<div class="top">
-  <div><h1>{{ titles.get(d.ds, 'مستند') }} {{ d.doc }}</h1>
-  <div class="sub">{{ d.unit }}{% if d.date %} · {{ d.date.strftime('%d/%m/%Y') }}{% endif %}</div></div>
-  <div class="d-flex gap-2 no-print">
+<div class="cp no-print"><div class="cp-row">
+  <div class="rv-crumb" style="flex:1;font-size:15px"><a href="/reports/view?g={{ g }}&report={{ 'purchases_invoices' if d.ds == 'purchases' else 'sales_invoices' if d.ds == 'sales' else 'adjustments' if d.ds == 'adjustments' else 'vouchers_in' }}">{{ {'purchases': 'فواتير الشراء', 'sales': 'فواتير المبيعات', 'adjustments': 'إيصالات التعديل'}.get(d.ds, 'المستندات') }}</a> <span>/</span> <b style="color:var(--ink);font-size:17px">{{ d.doc }}</b></div>
+  <div class="d-flex gap-2">
     {% if d.ds == 'purchases' %}<a class="btn btn-sm btn-brand" href="#p-track" onclick="document.querySelector('[data-p=p-track]')?.click();return false"><i class="bi bi-graph-up-arrow"></i> كم بعنا منها؟</a>{% endif %}
     <button class="btn btn-sm btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> طباعة</button>
     <a class="btn btn-sm btn-outline-secondary" href="javascript:history.back()">رجوع</a>
   </div>
-</div>
-
+</div></div>
+<div class="sheet">
+{% if d.ds == 'purchases' %}
+  {% set sp = ((track.total[10] or 0) if track and track.rows and track.total else 0) %}
+  {% set issued = ((track.total[4] or 0) if track and track.rows and track.total else 0) %}
+  <div class="sheet-bar">
+    <div class="smart">
+      {% if track and track.rows %}<a href="#p-track" onclick="document.querySelector('[data-p=p-track]')?.click();return false"><span class="sm-ring" style="--p:{{ [sp * 100, 100]|min|round(1) }}"></span><span><b>{{ (sp * 100)|round|int }}%</b><small>كم بعنا منها</small></span></a>{% endif %}
+      <a href="#p-items" onclick="document.querySelector('[data-p=p-items]')?.click();return false"><i class="bi bi-box-seam"></i><span><b>{{ d.lines|length }}</b><small>صنف</small></span></a>
+      <a href="#p-exp" onclick="document.querySelector('[data-p=p-exp]')?.click();return false"><i class="bi bi-receipt"></i><span><b>{{ d.expenses|length }}</b><small>مصاريف</small></span></a>
+      {% if d.party %}<a href="/reports/statement?g={{ g }}&party={{ d.party|urlencode }}"><i class="bi bi-person-lines-fill"></i><span><b>كشف</b><small>حساب المورد</small></span></a>{% endif %}
+    </div>
+    <div class="status" aria-label="مرحلة الفاتورة">
+      {% set stage = 3 if sp >= 0.999 else 2 if sp > 0 else 1 if issued > 0 else 0 %}
+      {% for t in ['مسجلة', 'صُرفت للمحل', 'تباعت جزئياً', 'خلصت'] %}<span class="{{ 'on' if loop.index0 == stage }}">{{ t }}</span>{% endfor %}
+    </div>
+  </div>
+{% endif %}
+<div class="sheet-body">
+  <div class="sheet-kind">{{ titles.get(d.ds, 'مستند') }}{% if d.unit %} · {{ d.unit }}{% endif %}</div>
+  <h1 class="sheet-title">{{ d.doc }}</h1>
 <div class="doc-head">
   {% if d.party %}<div class="f"><div class="l">{{ 'المورد' if d.ds == 'purchases' else 'الزبون' if d.ds == 'sales' else 'الطرف' }}</div>
     <div class="v"><a href="/reports/statement?g={{ g }}&party={{ d.party|urlencode }}">{{ d.party }}</a></div></div>{% endif %}
@@ -161,4 +196,5 @@ tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
 {% for l in d.lines %}<tr><td>{{ loop.index }}</td><td>{{ l.item }}</td><td>{{ l.kind }}</td><td>{{ l.branch }}</td><td class="num">{{ fmt(l.qty, 'int') }}</td><td class="num">{{ fmt_money(l.amount) }}</td></tr>{% endfor %}
 </table></div></div></div>
 {% endif %}
+</div></div>
 {% endblock %}

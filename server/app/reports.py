@@ -2134,6 +2134,43 @@ SECTIONS = OrderedDict([
 ])
 MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 
+# the menu of each section in the top bar: (label, report) — each opens the options page with that report chosen
+SECTION_MENU = {
+    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month")],
+    "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
+    "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
+    "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
+    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("المصاريف", "expenses")],
+    "fin": [("الدخل", "income"), ("التدفق النقدي", "cashflow"), ("المركز المالي", "balance")],
+    "controls": [("المطابقة", "recon_balances"), ("الملخص", "controls"), ("تحت التكلفة", "control_below_cost"), ("مخزون سالب", "control_negative")],
+}
+SECTION_COLOR = {"sales": "#E4572E", "purchases": "#2E86AB", "stock": "#B07A1E", "accounts": "#7B5EA7", "cash": "#17927B",
+                 "fin": "#4F5D75", "controls": "#C0392B"}
+
+
+def section_menu(sec):
+    return [(t, k) for t, k in SECTION_MENU.get(sec, []) if k in REPORTS]
+
+
+def section_of(path, qp):
+    """Which section the page belongs to (for the top bar)."""
+    if qp.get("section") in SECTIONS:
+        return qp.get("section")
+    r = qp.get("report") or qp.get("sel")
+    if r in REPORTS:
+        if r == "invoice_track":
+            return "purchases"
+        return MODULE_SECTION.get(REPORTS[r][0], "")
+    if qp.get("module") in MODULE_SECTION:
+        return MODULE_SECTION[qp.get("module")]
+    if path == "/reports/doc":
+        return "sales" if qp.get("ds") == "sales" else "purchases"
+    if path == "/reports/item":
+        return "stock"
+    if path == "/reports/statement":
+        return "accounts"
+    return ""
+
 # reports that show a position "as of" a date; the start date does not matter for them
 ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
