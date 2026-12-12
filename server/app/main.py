@@ -586,6 +586,66 @@ def agent_task_get(pid: int, tid: int, db=Depends(get_db), u=Depends(user)):
     return {"status": t.status, "result": json.loads(t.result) if t.result else None}
 
 
+# ------------------------------------------------------------------ the system reader
+
+def _smart_read(db, p):
+    from . import smart as SM
+    tables = json.loads(p.schema_json) if p.schema_json else []
+    known = {}
+    for key, t in MT.all_templates(db).items():
+        maps = MT.get_maps(db, key) or {}
+        need = set()
+        for m in maps.values():
+            need |= SM.tables_in_sql(m.get("sql", ""))
+        if need:
+            known[key] = (t.get("label", key), need)
+    return SM.read_system(tables, known, (p.info or {}).get("driver", "sqlserver")) if tables else None
+
+
+@app.get("/projects/{pid}/smart", response_class=HTMLResponse)
+def smart_page(pid: int, request: Request, db=Depends(get_db), u=Depends(user)):
+    p = project_or_404(db, pid)
+    r = _smart_read(db, p)
+    have = {m.dataset for m in db.query(Mapping).filter(Mapping.project_id == pid) if m.sql}
+    return render(request, "smart.html", _db=db, p=p, r=r, have=have, DS=DATASETS)
+
+
+@app.post("/projects/{pid}/smart/discover")
+def smart_discover(pid: int, db=Depends(get_db), u=Depends(user)):
+    project_or_404(db, pid)
+    db.add(AgentTask(project_id=pid, kind="discover", payload="{}"))
+    db.commit()
+    return RedirectResponse(f"/projects/{pid}/smart?waiting=1", status_code=303)
+
+
+@app.post("/projects/{pid}/smart/check")
+async def smart_check(pid: int, request: Request, db=Depends(get_db), u=Depends(user)):
+    """Send a draft's checks to the agent; the page polls the tasks and asks /judge for the verdict."""
+    p = project_or_404(db, pid)
+    body = await request.json()
+    r = _smart_read(db, p)
+    d = next((x for x in (r or {}).get("drafts", []) if x["dataset"] == body.get("dataset")), None)
+    if not d:
+        raise HTTPException(404)
+    ids = []
+    for ch in d["checks"] + [{"label": "عينة", "sql": d["sql"], "limit": 8}]:
+        t = AgentTask(project_id=pid, kind="test_query", payload=json.dumps({"sql": ch["sql"], "limit": ch.get("limit", 5)}, ensure_ascii=False))
+        db.add(t)
+        db.commit()
+        ids.append(t.id)
+    return {"tasks": ids}
+
+
+@app.post("/projects/{pid}/smart/judge")
+async def smart_judge(pid: int, request: Request, db=Depends(get_db), u=Depends(user)):
+    from . import smart as SM
+    project_or_404(db, pid)
+    body = await request.json()
+    res = body.get("results") or []
+    verdict = SM.judge({}, [x for x in res[:-1]])
+    return {"verdict": verdict}
+
+
 @app.get("/projects/{pid}/explorer", response_class=HTMLResponse)
 def explorer(pid: int, request: Request, q: str = "", db=Depends(get_db), u=Depends(user)):
     p = project_or_404(db, pid)
