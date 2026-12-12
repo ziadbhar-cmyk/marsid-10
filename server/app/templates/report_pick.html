@@ -1,52 +1,61 @@
 {% extends "base.html" %}
 {% block content %}
 <style>
-.pk-wrap{max-width:1100px}
-.pk-step{display:flex;align-items:center;gap:10px;margin:22px 0 10px}
-.pk-step .n{width:28px;height:28px;border-radius:50%;background:#0F5E59;color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
-.pk-step h2{font-size:17px;margin:0;font-weight:700}
-.pk-grp{font-size:13px;color:#5B6B78;font-weight:600;margin:12px 2px 6px}
-.pk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
-.pk-card{position:relative;display:block;border:1.5px solid #E2E6EA;background:#fff;border-radius:12px;padding:12px 14px 12px 36px;cursor:pointer;transition:.15s;height:100%}
-.pk-card:hover{border-color:#2FA38F}
+.pk-wrap{max-width:1040px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.05)}
+.pk-head{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.pk-head h1{font-size:19px;font-weight:700;margin:0;flex:1}
+.pk-head h1 .ic{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:7px;color:#fff;font-size:15px;margin-inline-end:8px;vertical-align:middle}
+.pk-head .sub{color:var(--muted);font-size:13px;width:100%;margin-top:-4px}
+#pk{padding:4px 22px 0}
+.pk-step{display:flex;align-items:center;gap:9px;margin:18px 0 9px;padding-top:14px;border-top:1px solid var(--line-2)}
+#pk>.pk-step:first-child{border-top:0;padding-top:4px}
+.pk-step .n{width:24px;height:24px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12.5px;flex:none}
+.pk-step h2{font-size:15.5px;margin:0;font-weight:700}
+.pk-grp{font-size:12.5px;color:var(--muted);font-weight:700;margin:10px 2px 4px}
+.pk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:4px 10px}
+.pk-card{position:relative;display:block;border:1px solid transparent;border-radius:6px;padding:8px 12px 8px 34px;cursor:pointer;height:100%}
+.pk-card:hover{background:#F7F7F9}
 .pk-card input{position:absolute;opacity:0}
-.pk-card .t{font-weight:700;color:#1D2B36;display:block}
-.pk-card .d{font-size:12.5px;color:#5B6B78;display:block;margin-top:3px;line-height:1.5}
-.pk-card .tag{font-size:11px;background:#EEF2F1;color:#0F5E59;border-radius:8px;padding:0 6px;margin-top:6px;display:inline-block}
-.pk-card::after{content:"";position:absolute;left:12px;top:14px;width:16px;height:16px;border-radius:50%;border:2px solid #C5CFCD}
-.pk-card:has(input:checked){border-color:#0F5E59;background:#F1F8F6;box-shadow:0 0 0 3px rgba(15,94,89,.08)}
-.pk-card:has(input:checked)::after{border:5px solid #0F5E59}
-.pk-chips{display:flex;flex-wrap:wrap;gap:8px}
-.pk-chips label{border:1.5px solid #E2E6EA;background:#fff;border-radius:20px;padding:6px 14px;cursor:pointer;font-size:14px}
+.pk-card .t{font-weight:600;color:var(--ink);display:block;font-size:14.5px}
+.pk-card .d{font-size:12.5px;color:var(--muted);display:block;line-height:1.45}
+.pk-card .tag{font-size:11px;background:var(--accent-2);color:#075B5F;border-radius:4px;padding:0 6px;margin-top:3px;display:inline-block}
+.pk-card::after{content:"";position:absolute;left:11px;top:12px;width:16px;height:16px;border-radius:50%;border:2px solid #B8BEC6;background:#fff}
+.pk-card:has(input:checked){background:var(--soft);border-color:#E2D3DE}
+.pk-card:has(input:checked) .t{color:var(--brand);font-weight:700}
+.pk-card:has(input:checked)::after{border:5px solid var(--brand)}
+.pk-chips{display:flex;flex-wrap:wrap;gap:6px}
+.pk-chips label{border:1px solid #C9CDD2;background:#fff;border-radius:16px;padding:5px 13px;cursor:pointer;font-size:13.5px}
 .pk-chips input{display:none}
-.pk-chips label:has(input:checked){background:#0F5E59;border-color:#0F5E59;color:#fff}
-.pk-dates{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:end}
+.pk-chips label:hover{border-color:#9AA2AB}
+.pk-chips label:has(input:checked){background:var(--brand);border-color:var(--brand);color:#fff}
+.pk-dates{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:end}
 .pk-dates>div{min-width:160px}
-.pk-dates label{font-size:12.5px;color:#5B6B78;display:block;margin-bottom:3px}
-.pk-asof{display:none;font-size:13px;color:#A15C00;background:#FFF8EC;border:1px solid #F3DFB7;border-radius:8px;padding:7px 12px;margin-top:10px}
-.pk-bar{position:sticky;bottom:0;background:linear-gradient(transparent,#F4F6F6 30%);padding:18px 0 10px;margin-top:18px;z-index:5}
-.pk-bar .inner{background:#fff;border:1px solid #E2E6EA;border-radius:14px;padding:10px 14px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 6px 20px rgba(0,0,0,.06)}
-.pk-sum{font-size:13.5px;color:#5B6B78}.pk-sum b{color:#1D2B36}
-.pk-go{min-width:150px}
-.pk-cols{display:flex;flex-wrap:wrap;gap:7px}
-.pk-cols label{border:1.5px solid #CFE3DE;background:#F1F8F6;border-radius:8px;padding:5px 11px;cursor:pointer;font-size:13.5px;user-select:none}
-.pk-cols label:has(input:not(:checked)){background:#fff;border-color:#E2E6EA;color:#9AA6AF;text-decoration:line-through}
+.pk-dates label{font-size:12.5px;color:var(--muted);display:block;margin-bottom:3px}
+.pk-asof{display:none;font-size:13px;color:#6A3D05;background:#FFF6E8;border:1px solid #F0D9B2;border-radius:6px;padding:7px 12px;margin-top:10px}
+.pk-bar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);margin:18px -22px 0;padding:12px 22px;z-index:5;border-radius:0 0 8px 8px}
+.pk-bar .inner{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.pk-sum{font-size:13.5px;color:var(--muted)}.pk-sum b{color:var(--ink)}
+.pk-go{min-width:150px;order:-1}
+.pk-cols{display:flex;flex-wrap:wrap;gap:6px}
+.pk-cols label{border:1px solid transparent;background:var(--brand-2);border-radius:5px;padding:4px 10px;cursor:pointer;font-size:13.5px;user-select:none}
+.pk-cols label:has(input:not(:checked)){background:#fff;border:1px dashed #C9CDD2;color:#9AA2AB;text-decoration:line-through}
 .pk-cols input{display:none}
-.pk-cols .all{border-style:dashed;background:#fff;color:#0F5E59}
-.pk-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;max-width:1000px;margin-top:12px;align-items:end}
-.pk-rows label{font-size:13px;color:#5B6B78;display:block;margin-bottom:4px}
-.pk-nz .form-check{color:#1D2B36;font-size:14px;padding-top:8px}
-.pk-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;max-width:1000px}
-.pf label{font-size:13px;color:#5B6B78;display:block;margin-bottom:4px}.pf label i{color:#0F5E59}
+.pk-cols .all{border:1px dashed var(--brand)!important;background:#fff!important;color:var(--brand)!important;text-decoration:none!important}
+.pk-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:12px;align-items:end}
+.pk-rows label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
+.pk-nz .form-check{color:var(--ink);font-size:14px;padding-top:8px}
+.pk-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.pf label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}.pf label i{color:var(--brand)}
 .pf .pk-chips label{color:inherit;margin:0}
-@media(max-width:900px){.pk-grid{grid-template-columns:1fr}.pk-bar{bottom:62px}.pk-bar .inner{flex-direction:column;align-items:stretch}.pk-go{width:100%}.pk-dates>div{flex:1}}
+@media(max-width:900px){.pk-wrap{border-radius:0;border-left:0;border-right:0;margin:-12px -10px 0}#pk{padding:0 14px}.pk-head{padding:12px 14px}
+.pk-grid{grid-template-columns:1fr}.pk-bar{margin:14px -14px 0;padding:10px 14px}.pk-bar .inner{flex-direction:column-reverse;align-items:stretch}.pk-go{width:100%}.pk-dates>div{flex:1}}
 </style>
 
 <div class="pk-wrap">
-<div class="top"><div><h1><i class="bi {{ P.icon }}"></i> {{ P.title }}</h1><div class="sub">اختار التقرير والفترة، وبعدها اضغط «عرض التقرير»</div></div>
+<div class="pk-head"><h1><span class="ic" style="background:{{ SECTION_COLOR[P.key] }}"><i class="bi {{ P.icon }}"></i></span>تقرير {{ P.title }}</h1>
   <a class="btn btn-sm btn-outline-secondary" href="/reports/view?g={{ sc.group.id }}&module={{ P.groups[0].module }}&all=1&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}" title="كل تقارير القسم تحت بعض">عرض الكل مرة وحدة</a>
+  <div class="sub">اختار التقرير والفترة واللي تبيه، وبعدها اضغط «عرض».</div>
 </div>
-
 <form id="pk" method="get" action="/reports/view">
 <div class="pk-step"><span class="n sn"></span><h2>شن التقرير اللي تبيه؟</h2></div>
 {% for grp in P.groups %}
@@ -110,7 +119,7 @@
 
 <div class="pk-bar"><div class="inner">
   <div class="pk-sum" id="sum"></div>
-  <button class="btn btn-brand pk-go" type="submit"><i class="bi bi-play-fill"></i> عرض التقرير</button>
+  <button class="btn btn-brand pk-go" type="submit"><i class="bi bi-play-fill"></i> عرض</button>
 </div></div>
 </form>
 </div>

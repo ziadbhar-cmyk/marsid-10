@@ -94,6 +94,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="/static/vendor/chart.umd.min.js"></script>
 <script>
 Chart.defaults.font.family='Cairo';Chart.defaults.color='#6b7280';
 const L={{ d.labels|tojson }}.map(s=>s.slice(5));

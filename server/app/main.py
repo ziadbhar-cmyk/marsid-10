@@ -38,6 +38,8 @@ from . import cache as CACHE
 from .report_export import col_widths, density, fmt as rfmt, svg_chart, to_pdf, to_xlsx
 
 app = FastAPI(title=C.APP_NAME, docs_url=None, redoc_url=None)
+from starlette.middleware.gzip import GZipMiddleware
+app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)
 app.add_middleware(SessionMiddleware, secret_key=C.SECRET_KEY, max_age=60 * 60 * 24 * 30,
                    https_only=False, same_site="lax")
 app.mount("/static", StaticFiles(directory=C.BASE_DIR / "static"), name="static")
@@ -49,7 +51,11 @@ async def _report_filters(request, call_next):
     qp = request.query_params
     tok = FILTERS.set({k: qp.get(k, "").strip() for k in FKEYS if qp.get(k, "").strip()})
     try:
-        return await call_next(request)
+        resp = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            # fonts, icons and libraries never change between deploys of the same file name; the stylesheet carries ?v=
+            resp.headers["Cache-Control"] = "public, max-age=604800" + (", immutable" if "/vendor/" in request.url.path or request.url.query else "")
+        return resp
     finally:
         FILTERS.reset(tok)
 
@@ -151,6 +157,12 @@ def render(request, name, **ctx):
             gid, gname = f"p{ctx['p'].id}", ctx["p"].name
         if gid:
             ctx["cur_g"], ctx["cur_g_name"] = gid, gname or ctx["cur_g_name"]
+    sec = R.section_of(request.url.path, request.query_params)
+    ctx.setdefault("cur_sec", sec)
+    ctx.setdefault("sec_title", R.SECTIONS[sec]["title"] if sec else "")
+    ctx["sec_menu"] = R.section_menu(sec) if sec else []
+    ctx["SECTIONS"] = R.SECTIONS
+    ctx["SECTION_COLOR"] = R.SECTION_COLOR
     resp = templates.TemplateResponse(request, name, ctx)
     if ctx.get("cur_g") and request.cookies.get("scope") != ctx["cur_g"]:
         resp.set_cookie("scope", ctx["cur_g"], max_age=3600 * 24 * 365, httponly=True, samesite="lax")
@@ -240,7 +252,7 @@ def pwa_manifest():
     return JSONResponse({
         "name": "مرصد الأعمال", "short_name": "المرصد", "lang": "ar", "dir": "rtl",
         "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
-        "background_color": "#0E2A28", "theme_color": "#0E2A28",
+        "background_color": "#6B4763", "theme_color": "#6B4763",
         "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
                   {"src": "/static/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
@@ -248,7 +260,7 @@ def pwa_manifest():
 
 
 SW_JS = """
-const C='marsad-v1';
+const C='marsad-v2';
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['/static/style.css','/static/icons/icon-192.png'])))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{

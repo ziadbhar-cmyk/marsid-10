@@ -9,12 +9,12 @@
   box-shadow:0 6px 18px rgba(0,0,0,.08);max-height:320px;overflow:auto;display:none}
 .ac-list div{padding:6px 10px;cursor:pointer;font-size:13px;border-bottom:1px solid #F0F2F4}
 .ac-list div:last-child{border-bottom:0}
-.ac-list div.on,.ac-list div:hover{background:#E3F4EF}
-.ac-list b{color:#0F766E}
+.ac-list div.on,.ac-list div:hover{background:var(--accent-2)}
+.ac-list b{color:var(--brand)}
 .totals{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
-.totals .t{background:#fff;border:1px solid #E2E6EA;border-top:3px solid #0F766E;border-radius:8px;padding:8px 14px;min-width:150px}
-.totals .t .l{font-size:12px;color:#5B6B78}.totals .t .v{font-size:18px;font-weight:700;direction:ltr;text-align:right}
-tr.sum td{font-weight:700;background:#E3F4EF;border-top:2px solid #0F766E}
+.totals .t{background:#fff;border:1px solid var(--line);border-top:3px solid var(--brand);border-radius:8px;padding:8px 14px;min-width:150px}
+.totals .t .l{font-size:12px;color:var(--muted)}.totals .t .v{font-size:18px;font-weight:700;direction:ltr;text-align:right}
+tr.sum td{font-weight:700;background:var(--accent-2);border-top:2px solid var(--brand)}
 </style>
 <div class="top"><div><h1>البيانات — {{ p.name }}</h1><div class="sub">{{ total|money }} سجل في {{ DATASETS[dataset].label }}{% if total > 300 %} (الجدول يعرض أحدث 300، والإجماليات محسوبة على كل السجلات){% endif %}</div></div>
 <a href="/projects/{{ p.id }}" class="btn btn-outline-secondary btn-sm">لوحة المشروع</a></div>

@@ -152,7 +152,7 @@ def _hbar(chart, W):
 
 # ------------------------------------------------------------------ Excel
 
-HEAD_FILL = PatternFill("solid", fgColor="13202B")
+HEAD_FILL = PatternFill("solid", fgColor="6B4763")
 SUB_FILL = PatternFill("solid", fgColor="F2F6F9")
 TOT_FILL = PatternFill("solid", fgColor="E3F4EF")
 THIN = Side(style="thin", color="D5DBE0")
@@ -323,7 +323,7 @@ def to_docx(sections, scope, title):
     reps = [r for _m, rs in sections for r in rs]
     wide_any = any(len(r["columns"]) >= 8 for r in reps)
     set_orient(doc.sections[0], wide_any and len(reps) == 1)
-    p = rtl_par(doc.add_paragraph()); run(p, reps[0]["title"] if len(reps) == 1 else title, True, 16, "0F5E59")
+    p = rtl_par(doc.add_paragraph()); run(p, reps[0]["title"] if len(reps) == 1 else title, True, 16, "6B4763")
     p = rtl_par(doc.add_paragraph()); run(p, scope.name, False, 10, "5B6B78")
     for r in reps:
         if not first and len(reps) > 1:
@@ -345,7 +345,7 @@ def to_docx(sections, scope, title):
         widths = col_widths(cols)
         for j, c in enumerate(cols):
             cell = t.rows[0].cells[j]
-            shade(cell, "13202B")
+            shade(cell, "6B4763")
             p = rtl_par(cell.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER); run(p, c["label"], True, 9, "FFFFFF")
         styles = r.get("styles") or []
         for i, row in enumerate(rows, 1):
