@@ -990,7 +990,9 @@ def _project_group(db, g):
     # accounts between this unit and its sister units (e.g. warehouse <-> shop) come from the groups it belongs to
     internal = sorted({n for grp in R.load_groups(db) if p.id in [int(x) for x in grp.get("projects", [])]
                        for n in grp.get("internal", [])})
-    return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "manual": []}
+    exchange = sorted({n for grp in R.load_groups(db) if p.id in [int(x) for x in grp.get("projects", [])]
+                       for n in grp.get("exchange", [])})
+    return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "exchange": exchange, "manual": []}
 
 
 FKEYS = ("account", "item", "party", "qty", "cols", "top", "nz", "sort", "dir")
@@ -1081,6 +1083,7 @@ async def reports_setup_save(request: Request, db=Depends(get_db), u=Depends(use
     grp["name"] = (form.get("name") or "مجموعة").strip()
     grp["projects"] = [int(x) for x in form.getlist("projects")]
     grp["internal"] = [x.strip() for x in (form.get("internal") or "").splitlines() if x.strip()]
+    grp["exchange"] = [x.strip() for x in (form.get("exchange") or "").splitlines() if x.strip()]
     grp["manual"] = R.parse_manual(form.get("manual") or "")
     R.save_groups(db, groups)
     return RedirectResponse(f"/reports?g={grp['id']}", status_code=303)
