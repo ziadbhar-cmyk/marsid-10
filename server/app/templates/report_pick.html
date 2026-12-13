@@ -85,6 +85,8 @@
 <div id="fstep">
 <div class="pk-step"><span class="n sn"></span><h2>تحديد أكثر <small class="text-muted fw-normal" style="font-size:13px">(اختياري — خليه فاضي للكل)</small></h2></div>
 <div class="pk-filters">
+  <div class="pf" data-k="branch"><label for="f-branch"><i class="bi bi-shop"></i> الفرع</label>
+    <select id="f-branch" name="branch" class="form-select"><option value="">كل الفروع</option></select></div>
   <div class="pf" data-k="account"><label for="f-account"><i class="bi bi-safe"></i> الخزينة / المصرف</label>
     <select id="f-account" name="account" class="form-select"><option value="">كل الخزائن</option></select></div>
   <div class="pf" data-k="item"><label for="f-item"><i class="bi bi-box"></i> الصنف (اسم أو كود أو جزء منه)</label>
@@ -159,7 +161,13 @@
       try{const r=await fetch('/reports/options.json?kind='+kind+'&g='+encodeURIComponent(G())+'&q='+encodeURIComponent(inp.value));
         const a=await r.json();dl.innerHTML=a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join('');}catch(e){}},250);});
   }
-  hook('item');hook('party');loadAccounts();
+  const wantBr='{{ request.query_params.get("branch","") }}';
+  async function loadBranches(){
+    const sel=document.getElementById('f-branch'); const cur=sel.value||wantBr;
+    try{const r=await fetch('/reports/options.json?kind=branch&g='+encodeURIComponent(G()));const a=await r.json();
+      sel.innerHTML='<option value="">كل الفروع</option>'+a.map(x=>'<option'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');}catch(e){}
+  }
+  hook('item');hook('party');loadAccounts();loadBranches();
   const wantCols=(document.getElementById('f-cols').value||'').split(',').filter(x=>x!=='');
   const wantSort='{{ request.query_params.get("sort","") }}';
   let colsReq=0, colsKey='';
@@ -168,7 +176,7 @@
     const qty=(shown().includes('qty')&&f.querySelector('input[name=qty]:checked').value)?'1':'';
     const cmp=(shown().includes('cmp')&&f.querySelector('input[name=cmp]:checked').value)?'1':'';
     const p=new URLSearchParams({report:r.value,g:G(),start:st.value,end:en.value,gran:f.querySelector('#gr').value});
-    ['account','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
+    ['account','branch','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
     if(qty)p.set('qty','1');if(cmp)p.set('cmp','1');
     const key=p.toString(); if(key===colsKey) return; colsKey=key;
     const box=document.getElementById('colbox'); box.innerHTML='<span class="text-muted small">جاري تحميل الأعمدة…</span>';
@@ -186,7 +194,7 @@
     }catch(e){box.innerHTML='<span class="text-muted small">تعذر تحميل الأعمدة</span>';}
   }
   let colT; const loadColsSoon=()=>{clearTimeout(colT);colT=setTimeout(loadCols,350);};
-  f.querySelector('select[name=g]').addEventListener('change',loadAccounts);
+  f.querySelector('select[name=g]').addEventListener('change',()=>{loadAccounts();loadBranches();});
   function shown(){const r=f.querySelector('input[name=report]:checked');return r&&r.dataset.f?r.dataset.f.split(','):[];}
   function sync(){
     const r=f.querySelector('input[name=report]:checked');
@@ -204,6 +212,7 @@
     const g=f.querySelector('select[name=g]');
     const ex=[];
     if(fl.includes('account')&&document.getElementById('f-account').value) ex.push('خزينة: '+document.getElementById('f-account').value);
+    if(fl.includes('branch')&&document.getElementById('f-branch').value) ex.push('فرع: '+document.getElementById('f-branch').value);
     if(fl.includes('item')&&document.getElementById('f-item').value) ex.push('صنف: '+document.getElementById('f-item').value);
     if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
     if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
