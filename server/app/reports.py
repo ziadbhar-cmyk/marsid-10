@@ -1384,7 +1384,45 @@ def _expense_cats(sc, gran):
     return per, sorted(tot, key=lambda c: -tot[c])
 
 
+def prev_period(start, end):
+    """The period of the same length right before [start, end]: whole months shift by months, the rest by days."""
+    nxt = end + timedelta(days=1)
+    if start.day == 1 and nxt.day == 1:
+        months = (nxt.year - start.year) * 12 + nxt.month - start.month
+        def back(d, m):
+            y, mo = divmod(d.year * 12 + d.month - 1 - m, 12)
+            return date(y, mo + 1, 1)
+        return back(start, months), back(nxt, months) - timedelta(days=1)
+    n = (end - start).days + 1
+    return start - timedelta(days=n), start - timedelta(days=1)
+
+
+def _compared(sc, fn, key, title):
+    """One column for the chosen period, one for the period before it, and the change."""
+    import copy
+    def totals(a, b):
+        s2 = copy.copy(sc)
+        s2.start, s2.end, s2._fa, s2._cache, s2.max_cols = a, b, None, {}, 100000
+        s2.f = {k: v for k, v in sc.f.items() if k != "cmp"}
+        r = fn(s2)
+        return [(row[0], row[-1]) for row in r["rows"]], r.get("styles") or [""] * len(r["rows"])
+    cur, styles = totals(sc.start, sc.end)
+    ps, pe = prev_period(sc.start, sc.end)
+    old = dict(totals(ps, pe)[0])
+    rows = []
+    for (lab, v), st in zip(cur, styles):
+        o = old.get(lab)
+        ch = None if st in ("head", "pct") or v is None or o is None else v - o
+        rows.append([lab, v, o, ch])
+    fmt = lambda a, b: f"{a.strftime('%d/%m/%Y')} – {b.strftime('%d/%m/%Y')}"
+    return rep(key, title, [col("البند", "text"), col("الفترة المختارة"), col("الفترة السابقة"), col("التغير")], rows, sc,
+               styles=styles, subtitle=f"{fmt(sc.start, sc.end)} مقارنة بـ {fmt(ps, pe)}",
+               notes=["الفترة السابقة بنفس الطول وقبل الفترة المختارة مباشرة."])
+
+
 def income_statement(sc, gran=None):
+    if sc.f.get("cmp"):
+        return _compared(sc, lambda s2: income_statement(s2, "day"), "income", "قائمة الدخل مع المقارنة")
     gran = gran or sc.gran
     keys = period_keys(sc.start, sc.end, gran)
     if len(keys) > sc.max_cols:
@@ -1449,6 +1487,8 @@ def cash_section(cat):
 
 
 def cash_flow(sc, gran=None):
+    if sc.f.get("cmp"):
+        return _compared(sc, lambda s2: cash_flow(s2, "day"), "cashflow", "قائمة التدفقات النقدية مع المقارنة")
     gran = gran or sc.gran
     keys = period_keys(sc.start, sc.end, gran)
     if len(keys) > sc.max_cols:
@@ -1603,6 +1643,14 @@ def _bs_values(sc, at):
 def balance_sheet(sc):
     prev = sc.start - timedelta(days=1)
     cur, A, L = _bs_values(sc, sc.end)
+    if not sc.f.get("cmp"):
+        notes = ["رأس المال الحالي = الأصول − الالتزامات − حصص الشركاء المسجلة يدوياً."]
+        if sc.exchange:
+            notes.append("شركة الصرافة: كل خزائنها وحساباتها (" + "، ".join(sorted(sc.exchange)) + ") مجمعة في رصيد واحد.")
+        return rep("balance", "قائمة المركز المالي (الميزانية)", [col("البند", "text"), col("في " + sc.end.strftime("%d/%m/%Y"))],
+                   [[lab, v] for lab, v, st in cur], sc, styles=[st for _, _, st in cur],
+                   chart={"type": "hbar", "labels": ["الأصول", "الالتزامات", "حقوق الملكية"], "series": [{"name": "", "values": [A, L, A - L]}]},
+                   subtitle="كما في " + sc.end.strftime("%d/%m/%Y"), notes=notes)
     old, A0, L0 = _bs_values(sc, prev)
     old_map = {lab: v for lab, v, st in old}
     rows, styles = [], []
@@ -2271,7 +2319,7 @@ REPORT_DESC = {
 MODULE_FILTERS = {
     "sales": ["item", "party", "qty"], "purchases": ["item", "party", "qty"], "stock": ["item", "qty"],
     "cash": ["account", "party"], "receivables": ["party"], "payables": ["party"], "adjustments": ["party"],
-    "internal": [], "controls": ["item"], "income": [], "cashflow": [], "balance": [], "expenses": [],
+    "internal": [], "controls": ["item"], "income": ["cmp"], "cashflow": ["cmp"], "balance": ["cmp"], "expenses": [],
 }
 QTY_NATIVE = {"sales_qty", "purchases_qty", "stock_qty"}
 
