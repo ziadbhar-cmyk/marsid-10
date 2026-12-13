@@ -344,9 +344,21 @@ def pay_method(box, extra):
             kind = ""
     if kind == "صك" or "صك" in (box or ""):
         return "صك"
-    if "مصرف" in (box or "") or "بنك" in (box or ""):
+    if kind in ("مصرف", "بطاقة") or "مصرف" in (box or "") or "بنك" in (box or ""):
         return "مصرف (تحويل / بطاقة)"
     return "نقدي"
+
+
+def invoice_method(name):
+    """A payment method name written on an invoice -> one of PAY_METHODS, or None for credit (آجل)."""
+    n = (name or "").strip()
+    if not n or "اجل" in n or "أجل" in n or "آجل" in n:
+        return None
+    if "صك" in n or "شيك" in n:
+        return "صك"
+    if "نقد" in n or "كاش" in n:
+        return "نقدي"
+    return "مصرف (تحويل / بطاقة)"
 
 
 def _sale_doc(extra):
@@ -362,6 +374,24 @@ def sales_payment(sc, gran=None):
     inv = sc.rows(sc.base([Fact.doc, func.min(Fact.date), func.sum(Fact.amount)], "sales").group_by(Fact.doc))
     docs = {d for d, _, _ in inv}
     paid = defaultdict(lambda: defaultdict(float))
+    # systems that record the payment on the invoice (Opera POS: x_دفع = "نقداً:450;البطاقة المصرفيه:250")
+    q = sc.base([Fact.doc, Fact.extra], "sales").where(Fact.extra.like('%"دفع"%')).distinct()
+    for doc, extra in sc.rows(q):
+        if doc in paid:
+            continue
+        try:
+            txt = (json.loads(extra) or {}).get("دفع", "")
+        except ValueError:
+            txt = ""
+        for part in str(txt).split(";"):
+            name, _, amt = part.rpartition(":")
+            try:
+                amt = float(amt)
+            except ValueError:
+                continue
+            m = invoice_method(name)
+            if m:
+                paid[doc][m] += amt
     q = sc.base([Fact.branch, Fact.extra, Fact.amount], "cash", dated=False).where(Fact.channel == "مبيعات نقدية")
     for box, extra, a in sc.rows(q):
         d = _sale_doc(extra)
@@ -1574,6 +1604,7 @@ EXPENSE_GROUPS = [
     ("مصاريف أخرى غير تشغيلية", ["صدقات", "زكاة", "تبرع", "عجز", "بناء", "تأسيس", "غرامات"]),
 ]
 NON_OPERATING = {"مصاريف أخرى غير تشغيلية"}
+NON_OP_WORDS = ("مصروفات أخرى", "مصاريف أخرى")
 OTHER_GROUP = "المصاريف الإدارية والعمومية"
 
 
@@ -1585,12 +1616,39 @@ def expense_group(cat):
     return OTHER_GROUP
 
 
-def expense_groups(cats):
-    """[(main heading, [sub-items, biggest first])] in the statement's order, empty headings left out."""
+def _expense_heads(sc):
+    """{expense item: its main heading} when the source system sends one (Opera: x_البند الرئيسي)."""
+    out = {}
+    q = sc.base([Fact.party, Fact.extra], "expenses", dated=False).where(Fact.extra.like('%البند الرئيسي%')).distinct()
+    for cat, extra in sc.rows(q):
+        try:
+            h = (json.loads(extra) or {}).get("البند الرئيسي", "")
+        except ValueError:
+            h = ""
+        if h and (cat or "مصاريف أخرى") not in out:
+            out[cat or "مصاريف أخرى"] = h
+    return out
+
+
+def expense_groups(cats, heads=None):
+    """[(main heading, [sub-items, biggest first])] in the statement's order, empty headings left out.
+    The source system's own headings win when it sends them; the rest are classified by name."""
+    heads = heads or {}
     by = defaultdict(list)
+    order = []
     for c in cats:
-        by[expense_group(c)].append(c)
-    return [(g, by[g]) for g, _w in EXPENSE_GROUPS if by.get(g)]
+        g = heads.get(c)
+        if g:
+            if NON_OP_WORDS and any(w in g for w in NON_OP_WORDS):
+                g = "مصاريف أخرى غير تشغيلية"
+        else:
+            g = expense_group(c)
+        if g not in by:
+            order.append(g)
+        by[g].append(c)
+    known = [g for g, _w in EXPENSE_GROUPS]
+    order.sort(key=lambda g: (g in NON_OPERATING, known.index(g) if g in known else -1))
+    return [(g, by[g]) for g in order]
 
 
 def income_statement(sc, gran=None):
@@ -1605,7 +1663,7 @@ def income_statement(sc, gran=None):
     s = by_period(sc.rows(q), gran, 2)
     r = by_period(sc.rows(q_ret), gran, 1)
     per, cats = _expense_cats(sc, gran)
-    groups = expense_groups(cats)
+    groups = expense_groups(cats, _expense_heads(sc))
 
     def line(label, fn, style=""):
         vals = [fn(k) for k in keys]
