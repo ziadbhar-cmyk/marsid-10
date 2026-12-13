@@ -81,6 +81,9 @@ class Scope:
         self.pids = [int(x) for x in group.get("projects", [])] or [-1]
         self.internal = {s.strip() for s in group.get("internal", []) if s.strip()}
         self.manual = group.get("manual", [])
+        # an exchange company used as a cash box (e.g. البيلسان): its boxes and accounts are one current account
+        # in the financial statements, a debt to us or on us, never cash
+        self.exchange = {s.strip() for s in group.get("exchange", []) if s.strip()}
         self.name = group.get("name", "")
         first = db.execute(select(func.min(Fact.date)).where(
             Fact.project_id.in_(self.pids), Fact.dataset == "sales")).scalar()
@@ -1451,19 +1454,25 @@ def cash_flow(sc, gran=None):
     if len(keys) > sc.max_cols:
         keys = keys[-sc.max_cols:]
     q = sc.base([Fact.date, Fact.channel, Fact.party, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
-                "cash", start=keys[0]).group_by(Fact.date, Fact.channel, Fact.party)
+                "cash", start=keys[0])
+    if sc.exchange:
+        q = q.where(Fact.branch.notin_(sc.exchange))
+    q = q.group_by(Fact.date, Fact.channel, Fact.party)
     flows = defaultdict(lambda: defaultdict(float))    # signed: + in, - out
     for d, ch, party, i, o in sc.rows(q):
         if not d:
             continue
         k = period_key(d, gran)
-        cat = "تحويلات داخلية" if party in sc.internal else (ch or "")
+        cat = ("الحساب الجاري مع شركة الصرافة" if party in sc.exchange
+               else "تحويلات داخلية" if party in sc.internal else (ch or ""))
         if float(i or 0):
             flows[(cat or "مقبوضات أخرى", "in")][k] += float(i or 0)
         if float(o or 0):
             flows[(cat or "مدفوعات أخرى", "out")][k] -= float(o or 0)
     q0 = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
                  start=date(1900, 1, 1), end=keys[0] - timedelta(days=1))
+    if sc.exchange:
+        q0 = q0.where(Fact.branch.notin_(sc.exchange))
     i0, o0 = sc.rows(q0)[0]
     opening = float(i0 or 0) - float(o0 or 0)
     rows, styles = [], []
@@ -1503,6 +1512,8 @@ def cash_flow(sc, gran=None):
     rows.append(["رصيد النقدية آخر الفترة"] + cl_list + [bal]); styles.append("sub")
     labels = [period_label(k, gran) for k in keys]
     notes = ["التصنيف حسب نوع الحركة في المنظومة: المسحوبات والشركاء والقروض تمويلية، والتأسيس والأصول استثمارية، والباقي تشغيلي."]
+    if sc.exchange:
+        notes.append("خزائن شركة الصرافة مش نقدية: ما تدخلش في رصيد النقدية، واللي ينحول ليها أو منها يطلع في بند الحساب الجاري معاها.")
     return rep(f"cashflow_{gran}", {"week": "قائمة التدفقات النقدية الأسبوعية", "month": "قائمة التدفقات النقدية الشهرية",
                                     "quarter": "قائمة التدفقات النقدية ربع السنوية", "year": "قائمة التدفقات النقدية السنوية",
                                     "day": "التدفقات النقدية اليومية"}[gran],
@@ -1518,17 +1529,26 @@ def _bs_values(sc, at):
     s2.end = at
     s2._fa = None
     s2._cache = {}
-    q = s2.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash", start=date(1900, 1, 1), end=at)
-    i, o = s2.rows(q)[0]
-    cash = float(i or 0) - float(o or 0)
+    q = s2.base([Fact.branch, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
+                start=date(1900, 1, 1), end=at).group_by(Fact.branch)
+    cash = exch = 0.0
+    for box, i, o in s2.rows(q):
+        v = float(i or 0) - float(o or 0)
+        if box in sc.exchange:
+            exch += v
+        else:
+            cash += v
     stock = defaultdict(float)
     for pid, wh, it, q_, v in stock_rows(s2, at):
         stock[pid] += v
     cbal = bal_list(s2, "c")
+    sbal = bal_list(s2, "s")
+    exch += sum(v for p, v in cbal if p in sc.exchange) - sum(v for p, v in sbal if p in sc.exchange)
+    cbal = [(p, v) for p, v in cbal if p not in sc.exchange]
     rec = sum(v for _, v in cbal if v > 0)
     adv = sum(v for _, v in cbal if v < 0)
     emp = sum(v for _, v in bal_list(s2, "e"))
-    sup = sum(v for _, v in bal_list(s2, "s"))
+    sup = sum(v for p, v in sbal if p not in sc.exchange)
     out = [("الأصول", None, "head")]
     A = 0.0
     for pid in sc.pids:
@@ -1536,6 +1556,8 @@ def _bs_values(sc, at):
             out.append((f"مخزون {sc.unit.get(pid, '')}", stock[pid], "")); A += stock[pid]
     out += [("ذمم الزبائن", rec, ""), ("سلف الموظفين", emp, ""), ("النقدية بالخزائن والمصارف", cash, "")]
     A += rec + emp + cash
+    if sc.exchange:
+        out.append(("مستحق لنا عند شركة الصرافة", max(exch, 0.0), "")); A += max(exch, 0.0)
     for m in sc.manual:
         if m["side"] == "A":
             out.append((m["name"], m["amount"], "")); A += m["amount"]
@@ -1544,6 +1566,8 @@ def _bs_values(sc, at):
     L = sup
     out.append(("أرصدة الموردين", sup, ""))
     out.append(("دفعات مقدمة من زبائن", -adv, "")); L += -adv
+    if sc.exchange:
+        out.append(("مستحق علينا لشركة الصرافة", max(-exch, 0.0), "")); L += max(-exch, 0.0)
     for m in sc.manual:
         if m["side"] == "L":
             out.append((m["name"], m["amount"], "")); L += m["amount"]
@@ -1570,6 +1594,9 @@ def balance_sheet(sc):
         rows.append([lab, v, o, ch]); styles.append(st)
     notes = ["الأرصدة في التاريخين محسوبة من الرصيد الحالي في المنظومة مع خصم الحركات اللي بعد كل تاريخ (للأطراف اللي عندها رصيد اليوم).",
              "رأس المال الحالي = الأصول − الالتزامات − حصص الشركاء المسجلة يدوياً."]
+    if sc.exchange:
+        notes.append("شركة الصرافة: كل خزائنها وحساباتها (" + "، ".join(sorted(sc.exchange)) + ") مجمعة في رصيد واحد، "
+                     "يطلع في الأصول لو هي مدينة لينا، وفي الالتزامات لو احنا مدينين ليها.")
     if not has_moves(sc):
         notes.append("المخزون في التاريخ السابق يحتاج ربط حركة المخزون؛ يظهر بالرصيد الحالي.")
     return rep("balance", "قائمة المركز المالي (الميزانية)",

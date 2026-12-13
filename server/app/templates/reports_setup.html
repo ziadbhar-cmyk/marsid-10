@@ -12,6 +12,9 @@
   <label class="form-label fw-bold">الحسابات الداخلية (تُستبعد من المبيعات والمشتريات والأرصدة)</label>
   <textarea name="internal" class="form-control mb-1" rows="3" placeholder="اسم حساب المحل في منظومة المخزن&#10;اسم حساب المخزن في منظومة المحل">{{ (g.internal if g else [])|join('\n') }}</textarea>
   <div class="small text-muted mb-3">اسم واحد في كل سطر، مكتوب بالضبط كما في المنظومة. بيع المخزن للمحل بالتكلفة يُحذف حتى لا يتكرر، ويبقى الربح في المحل فقط.</div>
+  <label class="form-label fw-bold">حسابات شركة الصرافة (تتجمع كحساب جاري في القوائم المالية)</label>
+  <textarea name="exchange" class="form-control mb-1" rows="4" placeholder="خزينة حوالات مصرفية - البيلسان&#10;خزينة دينار ليبي كاش - البيلسان&#10;شركة البيلسان (حازم)">{{ (g.exchange if g and g.exchange else [])|join('\n') }}</textarea>
+  <div class="small text-muted mb-3">أسماء الخزائن والحسابات اللي هي فعلياً شركة صرافة، اسم في كل سطر كما في المنظومة. في المركز المالي تطلع رصيد واحد: مستحق لينا أو علينا، وما تدخلش في النقدية. كشوفات الخزائن تبقى زي ما هي.</div>
   <label class="form-label fw-bold">بنود يدوية في المركز المالي</label>
   <textarea name="manual" class="form-control mono mb-1" rows="6" placeholder="التزام|عصمان — حساب LOO|6538920&#10;التزام|زياد زكري (250,000$ × 8)|2000000&#10;حقوق ملكية|مستثمرون — الحاج عماد|800000">{{ manual }}</textarea>
   <div class="small text-muted mb-3">كل سطر: النوع|الاسم|المبلغ بالدينار. النوع: أصل أو التزام أو حقوق ملكية. تُستخدم للأرصدة التي لا تأتي من المنظومة مثل كشف عصمان بالإيوان بعد التحويل.</div>
