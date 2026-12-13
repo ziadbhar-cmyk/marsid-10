@@ -1865,7 +1865,7 @@ def cash_ledger(sc, limit=3000):
     acc = sc.f.get("account")
     if not acc:
         r = cash_accounts(sc)
-        r["key"], r["title"] = "cash_ledger", "حركة الخزائن (اختار خزينة من الخيارات باش تشوف حركتها بالتفصيل)"
+        r["key"], r["title"] = "cash_ledger", "اضغط على اسم أي خزينة باش يطلعلك كشف حركتها: التاريخ، مدين، دائن والرصيد"
         return r
     sgn = case((Fact.amount2 > 0, -1), else_=1)
     fxv = func.coalesce(Fact.fx, 0)
@@ -1882,12 +1882,12 @@ def cash_ledger(sc, limit=3000):
     ti = to = fi = fo = 0.0
     if fx:
         cols = [col("التاريخ", "date"), col("رقم الإذن", "text"), col("الجهة", "text"), col("البيان", "text"),
-                col(f"مقبوض {cur}"), col(f"مدفوع {cur}"), col(f"الرصيد {cur}"), col("سعر الصرف", "rate"),
-                col("مقبوض دينار"), col("مدفوع دينار"), col("الرصيد دينار")]
+                col(f"مدين (مقبوض) {cur}"), col(f"دائن (مدفوع) {cur}"), col(f"الرصيد {cur}"), col("سعر الصرف", "rate"),
+                col("مدين دينار"), col("دائن دينار"), col("الرصيد دينار")]
         rows, styles = [[None, "", "رصيد أول المدة", "", None, None, fbal, None, None, None, bal]], ["sub"]
     else:
         cols = [col("التاريخ", "date"), col("رقم الإذن", "text"), col("الجهة", "text"), col("النوع", "text"), col("البيان", "text"),
-                col("مقبوض"), col("مدفوع"), col("الرصيد")]
+                col("مدين (مقبوض)"), col("دائن (مدفوع)"), col("الرصيد")]
         rows, styles = [[None, "", "رصيد أول المدة", "", "", None, None, bal]], ["sub"]
     for d, doc, party, ch, desc, i, o, c_, f_, rt in data:
         i, o, f_ = float(i or 0), float(o or 0), float(f_ or 0)
@@ -1905,7 +1905,7 @@ def cash_ledger(sc, limit=3000):
     notes = [f"خزينة بعملة {cur}: كل حركة معروضة بالعملتين."] if fx else []
     if len(curs) > 1:
         notes.append("الخزينة فيها أكثر من عملة، فالمبالغ معروضة بالدينار.")
-    return rep("cash_ledger", f"حركة خزينة: {acc}", cols, rows, sc, total, styles=styles, notes=notes)
+    return rep("cash_ledger", f"كشف حركة خزينة: {acc}", cols, rows, sc, total, styles=styles, notes=notes)
 
 
 def _num(v):

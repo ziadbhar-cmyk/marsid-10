@@ -147,7 +147,7 @@
   async function loadAccounts(){
     const sel=document.getElementById('f-account'); const cur=sel.value||want;
     try{const r=await fetch('/reports/options.json?kind=account&g='+encodeURIComponent(G()));const a=await r.json();
-      sel.innerHTML='<option value="">كل الخزائن</option>'+a.map(x=>'<option'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');}catch(e){}
+      sel.innerHTML='<option value="">'+(sel.required?'— اختار الخزينة —':'كل الخزائن')+'</option>'+a.map(x=>'<option'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');}catch(e){}
   }
   let tmr;
   function hook(kind){
@@ -195,6 +195,8 @@
     st.parentElement.style.opacity=asof?.45:1;
     document.getElementById('enl').textContent=asof?'كما في تاريخ':'إلى';
     document.getElementById('granbox').style.display=gran?'':'none';
+    const acc=document.getElementById('f-account'); const needAcc=!!(r&&r.value==='cash_ledger');
+    acc.required=needAcc; if(acc.options.length) acc.options[0].textContent=needAcc?'— اختار الخزينة —':'كل الخزائن';
     const g=f.querySelector('select[name=g]');
     const ex=[];
     if(fl.includes('account')&&document.getElementById('f-account').value) ex.push('خزينة: '+document.getElementById('f-account').value);
