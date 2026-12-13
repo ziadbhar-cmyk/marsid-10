@@ -239,9 +239,12 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
+APP_BUILD = "2026-12-13.1"
+
+
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "build": APP_BUILD}
 
 
 # ------------------------------------------------------------------ install as an app (PWA)
