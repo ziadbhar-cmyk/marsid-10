@@ -1,0 +1,22 @@
+name: Deploy to Render
+
+# After every change merged into main, ask Render to deploy it.
+# Needs one secret: RENDER_DEPLOY_HOOK — the "Deploy Hook" link from Render > Settings.
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "Dockerfile", "render.yaml"]
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::Add the RENDER_DEPLOY_HOOK secret (Settings > Secrets and variables > Actions) to deploy automatically"; exit 0
+          fi
+          curl -fsS -X POST "$HOOK" -o /dev/null && echo "Render deploy requested"
