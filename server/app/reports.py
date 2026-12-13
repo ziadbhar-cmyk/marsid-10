@@ -328,6 +328,131 @@ def sales_period(sc, gran=None):
                       "series": [{"name": "صافي المبيعات", "values": s_net}, {"name": "مجمل الربح", "values": s_gp}]})
 
 
+
+# ------------------------------------------------------------------ payment methods
+
+PAY_METHODS = ["نقدي", "مصرف (تحويل / بطاقة)", "صك"]
+
+
+def pay_method(box, extra):
+    """How money moved: a cheque, through a bank account, or cash in a cash box."""
+    kind = ""
+    if extra:
+        try:
+            kind = (json.loads(extra) or {}).get("طريقة الدفع", "")
+        except ValueError:
+            kind = ""
+    if kind == "صك" or "صك" in (box or ""):
+        return "صك"
+    if "مصرف" in (box or "") or "بنك" in (box or ""):
+        return "مصرف (تحويل / بطاقة)"
+    return "نقدي"
+
+
+def _sale_doc(extra):
+    try:
+        return (json.loads(extra) or {}).get("فاتورة البيع", "") if extra else ""
+    except ValueError:
+        return ""
+
+
+def sales_payment(sc, gran=None):
+    """Sales of each day (or period) by how they were paid: cash, bank, cheque, or on credit."""
+    gran = gran or sc.gran
+    inv = sc.rows(sc.base([Fact.doc, func.min(Fact.date), func.sum(Fact.amount)], "sales").group_by(Fact.doc))
+    docs = {d for d, _, _ in inv}
+    paid = defaultdict(lambda: defaultdict(float))
+    q = sc.base([Fact.branch, Fact.extra, Fact.amount], "cash", dated=False).where(Fact.channel == "مبيعات نقدية")
+    for box, extra, a in sc.rows(q):
+        d = _sale_doc(extra)
+        if d in docs:
+            paid[d][pay_method(box, extra)] += float(a or 0)
+    cols_m = PAY_METHODS + ["آجل"]
+    per = defaultdict(lambda: defaultdict(float))
+    cnt = defaultdict(int)
+    ret = defaultdict(float)
+    linked = 0
+    for doc, d, net in inv:
+        if not d:
+            continue
+        k = period_key(d, gran)
+        net = float(net or 0)
+        if net < 0:
+            ret[k] += net
+            continue
+        cnt[k] += 1
+        left = net
+        if doc in paid:
+            linked += 1
+        for m in PAY_METHODS:
+            v = min(paid[doc].get(m, 0.0), left)
+            per[k][m] += v
+            left -= v
+        per[k]["آجل"] += max(left, 0.0)
+    rows, labels, series = [], [], {m: [] for m in cols_m}
+    tot = [0] + [0.0] * (len(cols_m) + 2)
+    for k in period_keys(sc.start, sc.end, gran):
+        vals = [per[k].get(m, 0.0) for m in cols_m]
+        net = sum(vals) + ret[k]
+        rows.append([period_label(k, gran), cnt[k]] + vals + [ret[k] or None, net])
+        labels.append(period_label(k, gran))
+        for m, v in zip(cols_m, vals):
+            series[m].append(v)
+        tot[0] += cnt[k]
+        for i, v in enumerate(vals + [ret[k], net]):
+            tot[i + 1] += v
+    if gran == "day":  # days with no sales add nothing
+        rows = [r for r in rows if r[1] or r[-1]]
+    total = ["المجموع"] + tot
+    notes = ["طريقة الدفع من إيصال القبض المربوط بالفاتورة: نقدي في خزينة، أو في مصرف (تحويل أو بطاقة)، أو صك. "
+             "اللي ما تقبضش مع الفاتورة يطلع آجل.",
+             f"نسبة كل طريقة من المبيعات: " + "، ".join(f"{m} {pct(t, sum(tot[2:2 + len(cols_m)])) * 100:.1f}%"
+                                                     for m, t in zip(cols_m, tot[2:2 + len(cols_m)]) if t) if sum(tot[2:2 + len(cols_m)]) else ""]
+    if inv and not linked:
+        notes.append("ما فيش إيصالات قبض مربوطة بالفواتير بعد: يحتاج إعادة مزامنة كاملة بعد تحديث الربط، وإلا كل المبيعات تطلع آجل.")
+    title = {"day": "المبيعات اليومية حسب طريقة الدفع", "week": "المبيعات الأسبوعية حسب طريقة الدفع",
+             "month": "المبيعات الشهرية حسب طريقة الدفع", "quarter": "المبيعات ربع السنوية حسب طريقة الدفع",
+             "year": "المبيعات السنوية حسب طريقة الدفع"}[gran]
+    return rep("sales_payment", title,
+               [col("الفترة", "text"), col("الفواتير", "int")] + [col(m) for m in cols_m] + [col("المردودات"), col("صافي المبيعات")],
+               rows, sc, total, notes=[n for n in notes if n],
+               chart={"type": "bar", "labels": labels, "series": [{"name": m, "values": series[m]} for m in cols_m]})
+
+
+def cash_payment(sc, gran=None):
+    """Receipts and payments of each day (or period) by method, without transfers between our own boxes."""
+    gran = gran or sc.gran
+    q = sc.base([Fact.date, Fact.branch, Fact.channel, Fact.party, Fact.extra, Fact.amount, func.coalesce(Fact.amount2, 0)], "cash")
+    if sc.exchange:
+        q = q.where(Fact.branch.notin_(sc.exchange))
+    per = defaultdict(lambda: defaultdict(float))
+    for d, box, ch, party, extra, i, o in sc.rows(q):
+        if not d or ch == "تحويلات داخلية" or (ch or "").startswith("رصيد افتتاحي"):
+            continue
+        k = period_key(d, gran)
+        m = pay_method(box, extra)
+        per[k][("in", m)] += float(i or 0)
+        per[k][("out", m)] += float(o or 0)
+    keys = [("in", m) for m in PAY_METHODS] + [("out", m) for m in PAY_METHODS]
+    rows, labels, s_in, s_out = [], [], [], []
+    tot = [0.0] * (len(keys) + 3)
+    for k in period_keys(sc.start, sc.end, gran):
+        vals = [per[k].get(x, 0.0) for x in keys]
+        ti, to = sum(vals[:3]), sum(vals[3:])
+        if gran == "day" and not (ti or to):
+            continue
+        rows.append([period_label(k, gran)] + vals[:3] + [ti] + vals[3:] + [to, ti - to])
+        labels.append(period_label(k, gran)); s_in.append(ti); s_out.append(to)
+        for j, v in enumerate(vals[:3] + [ti] + vals[3:] + [to, ti - to]):
+            tot[j] += v
+    cols = ([col("الفترة", "text")] + [col("مقبوض " + m) for m in PAY_METHODS] + [col("مجموع المقبوضات")]
+            + [col("مدفوع " + m) for m in PAY_METHODS] + [col("مجموع المدفوعات"), col("الصافي")])
+    return rep("cash_payment", "المقبوضات والمدفوعات حسب طريقة الدفع", cols, rows, sc, ["المجموع"] + tot,
+               notes=["بدون التحويلات بين خزائنكم والأرصدة الافتتاحية" + ("، وبدون خزائن شركة الصرافة" if sc.exchange else "") + ".",
+                      "الصك من نوع الإيصال في المنظومة، والمصرف من اسم الحساب اللي دخلت أو طلعت منه الفلوس، والباقي نقدي."],
+               chart={"type": "bar", "labels": labels, "series": [{"name": "المقبوضات", "values": s_in}, {"name": "المدفوعات", "values": s_out}]})
+
+
 def sales_items(sc, limit=150):
     q = (sc.base([Fact.item, func.sum(Fact.qty), func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
                  "sales").where(Fact.item != "").group_by(Fact.item).order_by(func.sum(Fact.amount).desc()))
@@ -1841,6 +1966,7 @@ MODULES = OrderedDict([
         ("sales_month", "المبيعات الشهرية", lambda sc: sales_period(sc, "month")),
         ("sales_week", "المبيعات الأسبوعية", lambda sc: sales_period(sc, "week")),
         ("sales_day", "المبيعات اليومية", lambda sc: sales_period(sc, "day")),
+        ("sales_payment", "المبيعات حسب طريقة الدفع", lambda sc: sales_payment(sc)),
         ("sales_returns", "المردودات", lambda sc: sales_returns(sc)),
     ]}),
     ("stock", {"title": "المخزون", "group": "op", "reports": [
@@ -1869,6 +1995,7 @@ MODULES = OrderedDict([
         ("transfers", "التحويلات بين الخزائن", lambda sc: transfers(sc)),
         ("cash_accounts", "أرصدة وحركة الخزائن", lambda sc: cash_accounts(sc)),
         ("cash_period", "المقبوضات والمدفوعات", lambda sc: cash_period(sc)),
+        ("cash_payment", "المقبوضات والمدفوعات حسب طريقة الدفع", lambda sc: cash_payment(sc)),
         ("employees", "سلف الموظفين", lambda sc: employees(sc)),
     ]}),
     ("receivables", {"title": "ديون الزبائن", "group": "op", "reports": [
@@ -2298,11 +2425,11 @@ MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 
 # the menu of each section in the top bar: (label, report) — each opens the options page with that report chosen
 SECTION_MENU = {
-    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month")],
+    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("طريقة الدفع", "sales_payment")],
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
     "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
-    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("المصاريف", "expenses")],
+    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("المصاريف", "expenses")],
     "fin": [("الدخل", "income"), ("التدفق النقدي", "cashflow"), ("المركز المالي", "balance")],
     "controls": [("المطابقة", "recon_balances"), ("الملخص", "controls"), ("تحت التكلفة", "control_below_cost"), ("مخزون سالب", "control_negative")],
 }
@@ -2337,10 +2464,11 @@ def section_of(path, qp):
 ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
 # reports that need a time breakdown (day / week / month)
-NEEDS_GRAN = {"sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
+NEEDS_GRAN = {"sales_payment", "cash_payment", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
 PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
+    "sales_payment": "كل يوم: نقدي، مصرف، صك، آجل", "cash_payment": "القبض والصرف: نقدي، مصرف، صك",
     "sales_qty": "كم قطعة تباعت من كل صنف، ومن أي وحدة — كميات بس",
     "purchases_qty": "كم قطعة اشترينا من كل صنف — كميات بس",
     "stock_qty": "رصيد كل صنف بالقطع في المخزن والمحل — كميات بس",
