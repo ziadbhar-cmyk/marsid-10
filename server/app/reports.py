@@ -1875,9 +1875,12 @@ def cash_ledger(sc, limit=3000):
     q = (sc.base([Fact.date, Fact.doc, Fact.party, Fact.channel, Fact.item, Fact.amount, func.coalesce(Fact.amount2, 0),
                   Fact.currency, Fact.fx, Fact.rate], "cash").order_by(Fact.date, Fact.doc))
     data = sc.rows(q)[:limit]
-    curs = {cur_name(r[7]) for r in data if cur_name(r[7]) != LOCAL}
-    fx = len(curs) == 1          # a box kept in one foreign currency
+    foreign = [cur_name(r[7]) for r in data if cur_name(r[7]) != LOCAL]
+    curs = set(foreign)
+    # a box kept in one foreign currency: most of its movements are in that currency
+    fx = len(curs) == 1 and len(foreign) * 2 > len(data)
     cur = next(iter(curs)) if fx else ""
+    mixed = bool(foreign) and not fx  # a local box with some foreign-currency movements
     fbal = float(opn[2] or 0)
     ti = to = fi = fo = 0.0
     if fx:
@@ -1887,8 +1890,8 @@ def cash_ledger(sc, limit=3000):
         rows, styles = [[None, "", "رصيد أول المدة", "", None, None, fbal, None, None, None, bal]], ["sub"]
     else:
         cols = [col("التاريخ", "date"), col("رقم الإذن", "text"), col("الجهة", "text"), col("النوع", "text"), col("البيان", "text"),
-                col("مدين (مقبوض)"), col("دائن (مدفوع)"), col("الرصيد")]
-        rows, styles = [[None, "", "رصيد أول المدة", "", "", None, None, bal]], ["sub"]
+                col("مدين (مقبوض)"), col("دائن (مدفوع)"), col("الرصيد")] + ([col("بالعملة الأجنبية", "text")] if mixed else [])
+        rows, styles = [[None, "", "رصيد أول المدة", "", "", None, None, bal] + ([""] if mixed else [])], ["sub"]
     for d, doc, party, ch, desc, i, o, c_, f_, rt in data:
         i, o, f_ = float(i or 0), float(o or 0), float(f_ or 0)
         bal += i - o; ti += i; to += o
@@ -1898,13 +1901,17 @@ def cash_ledger(sc, limit=3000):
             rows.append([d, doc or "", party or "", " — ".join(x for x in (ch, desc) if x), fin or None, fout or None, fbal,
                          float(rt) if rt else None, i or None, o or None, bal])
         else:
-            rows.append([d, doc or "", party or "", ch or "", desc or "", i or None, o or None, bal])
+            row = [d, doc or "", party or "", ch or "", desc or "", i or None, o or None, bal]
+            if mixed:
+                cn = cur_name(c_)
+                row.append(f"{f_:,.2f} {cn} × {float(rt):g}" if cn != LOCAL and f_ and rt else "")
+            rows.append(row)
         styles.append("")
     total = (["", "", "المجموع ورصيد آخر المدة", "", fi, fo, fbal, None, ti, to, bal] if fx
-             else ["", "", "المجموع ورصيد آخر المدة", "", "", ti, to, bal])
+             else ["", "", "المجموع ورصيد آخر المدة", "", "", ti, to, bal] + ([""] if mixed else []))
     notes = [f"خزينة بعملة {cur}: كل حركة معروضة بالعملتين."] if fx else []
-    if len(curs) > 1:
-        notes.append("الخزينة فيها أكثر من عملة، فالمبالغ معروضة بالدينار.")
+    if mixed:
+        notes.append("الخزينة بالدينار، والحركات اللي تمت بعملة أجنبية معروضة كمان بعملتها وسعر صرفها.")
     return rep("cash_ledger", f"كشف حركة خزينة: {acc}", cols, rows, sc, total, styles=styles, notes=notes)
 
 
