@@ -1381,6 +1381,12 @@ def _expense_cats(sc, gran):
         if d:
             per[cat or "مصاريف أخرى"][period_key(d, gran)] += float(a or 0)
             tot[cat or "مصاريف أخرى"] += float(a or 0)
+    span = getattr(sc, "_cat_span", None)
+    if span:  # a comparison: both periods list the same items, in the same order
+        tot = defaultdict(float)
+        q = sc.base([Fact.party, func.sum(Fact.amount)], "expenses", start=span[0], end=span[1]).group_by(Fact.party)
+        for cat, a in sc.rows(q):
+            tot[cat or "مصاريف أخرى"] += float(a or 0)
     return per, sorted(tot, key=lambda c: -tot[c])
 
 
@@ -1411,15 +1417,18 @@ def _compared(sc, fn, key, title):
     def totals(a, b):
         s2 = copy.copy(sc)
         s2.start, s2.end, s2._fa, s2._cache, s2.max_cols = a, b, None, {}, 100000
+        s2._cat_span = (ps, sc.end)
         s2.f = {k: v for k, v in sc.f.items() if k != "cmp"}
         r = fn(s2)
         return [(row[0], row[-1]) for row in r["rows"]], r.get("styles") or [""] * len(r["rows"])
-    cur, styles = totals(sc.start, sc.end)
     ps, pe = prev_period(sc.start, sc.end)
+    cur, styles = totals(sc.start, sc.end)
     old = dict(totals(ps, pe)[0])
     rows = []
     for (lab, v), st in zip(cur, styles):
         o = old.get(lab)
+        if st not in ("head", "pct"):
+            v, o = v or 0, o or 0
         ch = None if st in ("head", "pct") or v is None or o is None else v - o
         rows.append([lab, v, o, ch])
     fmt = lambda a, b: f"{a.strftime('%d/%m/%Y')} – {b.strftime('%d/%m/%Y')}"
@@ -1501,7 +1510,7 @@ def income_statement(sc, gran=None):
     out.append(line("الربح التشغيلي", lambda k: gp(k) - opx(k), "total"))
     exp = lambda k: sum(per[c].get(k, 0) for c in cats)
     if non:
-        out.append(line("مصاريف أخرى غير تشغيلية", lambda k: None, "head"))
+        out.append(line("البنود غير التشغيلية", lambda k: None, "head"))
         block(non)
     np_ = lambda k: gp(k) - exp(k)
     out.append(line("صافي الربح", np_, "total"))
