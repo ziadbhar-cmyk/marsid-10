@@ -1428,6 +1428,37 @@ def _compared(sc, fn, key, title):
                notes=["الفترة السابقة بنفس الطول وقبل الفترة المختارة مباشرة."])
 
 
+# main expense headings for the income statement, and the words that put a sub-item (as named in the system) under each
+EXPENSE_GROUPS = [
+    ("الرواتب والأجور", ["رواتب", "اجور", "أجور", "عمالة", "مكافآت", "مكافات", "حوافز"]),
+    ("مصاريف الاستيراد والشحن", ["شحن", "تخليص", "جمارك", "جمرك", "تذاكر", "سفر", "حاويات", "حاوية"]),
+    ("مصاريف البيع والتوزيع", ["نقل", "تركيب", "دعاية", "اعلان", "إعلان", "تسويق", "توصيل"]),
+    ("مصاريف المحل والمخزن (الإشغال)", ["إيجار", "ايجار", "كهرباء", "مياه", "هاتف", "انترنت", "إنترنت", "نظافة", "تنظيف",
+                                        "امن", "أمن", "حراسة", "حماية", "مستلزمات", "صيانة"]),
+    ("مصاريف الصرافة والعمولات", ["عمولة", "عمولات", "الحوالة", "حوالة", "صرف", "مصرفية"]),
+    ("المصاريف الإدارية والعمومية", ["قرطاسية", "مشروبات", "وجبات", "ضيافة", "ترخيص", "رخص", "ضرائب", "ضريبة", "رسوم", "تأمين"]),
+    ("مصاريف أخرى غير تشغيلية", ["صدقات", "زكاة", "تبرع", "عجز", "بناء", "تأسيس", "غرامات"]),
+]
+NON_OPERATING = {"مصاريف أخرى غير تشغيلية"}
+OTHER_GROUP = "المصاريف الإدارية والعمومية"
+
+
+def expense_group(cat):
+    c = cat or ""
+    for g, words in EXPENSE_GROUPS:
+        if any(w in c for w in words):
+            return g
+    return OTHER_GROUP
+
+
+def expense_groups(cats):
+    """[(main heading, [sub-items, biggest first])] in the statement's order, empty headings left out."""
+    by = defaultdict(list)
+    for c in cats:
+        by[expense_group(c)].append(c)
+    return [(g, by[g]) for g, _w in EXPENSE_GROUPS if by.get(g)]
+
+
 def income_statement(sc, gran=None):
     if sc.f.get("cmp"):
         return _compared(sc, lambda s2: income_statement(s2, "day"), "income", "قائمة الدخل مع المقارنة")
@@ -1440,11 +1471,11 @@ def income_statement(sc, gran=None):
     s = by_period(sc.rows(q), gran, 2)
     r = by_period(sc.rows(q_ret), gran, 1)
     per, cats = _expense_cats(sc, gran)
-    main, other = cats[:8], cats[8:]
+    groups = expense_groups(cats)
 
     def line(label, fn, style=""):
         vals = [fn(k) for k in keys]
-        return [label] + vals + [sum(v for v in vals if v is not None)], style
+        return [label] + vals + [None if style == "head" else sum(v for v in vals if v is not None)], style
 
     out = []
     out.append(line("المبيعات", lambda k: s.get(k, [0, 0])[0] - r.get(k, [0])[0]))
@@ -1452,13 +1483,27 @@ def income_statement(sc, gran=None):
     out.append(line("صافي المبيعات", lambda k: s.get(k, [0, 0])[0], "sub"))
     out.append(line("تكلفة المبيعات", lambda k: -s.get(k, [0, 0])[1]))
     out.append(line("مجمل الربح", lambda k: s.get(k, [0, 0])[0] - s.get(k, [0, 0])[1], "sub"))
-    for c in main:
-        out.append(line(c, lambda k, c=c: -per[c].get(k, 0)))
-    if other:
-        out.append(line("بنود مصاريف أخرى", lambda k: -sum(per[c].get(k, 0) for c in other)))
+    gsum = lambda items, k: sum(per[c].get(k, 0) for c in items)
+    ops = [(g, items) for g, items in groups if g not in NON_OPERATING]
+    non = [(g, items) for g, items in groups if g in NON_OPERATING]
+
+    def block(gs):
+        for g, items in gs:
+            out.append(line(g, lambda k, items=items: -gsum(items, k), "sub"))
+            for c in items:
+                out.append(line("\u2003" + c, lambda k, c=c: -per[c].get(k, 0)))
+
+    out.append(line("المصاريف التشغيلية", lambda k: None, "head"))
+    block(ops)
+    opx = lambda k: sum(gsum(items, k) for _, items in ops)
+    out.append(line("مجموع المصاريف التشغيلية", lambda k: -opx(k), "sub"))
+    gp = lambda k: s.get(k, [0, 0])[0] - s.get(k, [0, 0])[1]
+    out.append(line("الربح التشغيلي", lambda k: gp(k) - opx(k), "total"))
     exp = lambda k: sum(per[c].get(k, 0) for c in cats)
-    out.append(line("مجموع المصاريف", lambda k: -exp(k), "sub"))
-    np_ = lambda k: s.get(k, [0, 0])[0] - s.get(k, [0, 0])[1] - exp(k)
+    if non:
+        out.append(line("مصاريف أخرى غير تشغيلية", lambda k: None, "head"))
+        block(non)
+    np_ = lambda k: gp(k) - exp(k)
     out.append(line("صافي الربح", np_, "total"))
     rows = [o[0] for o in out]
     styles = [o[1] for o in out]
