@@ -437,13 +437,20 @@ def sales_payment(sc, gran=None):
             continue
         k = period_key(d, gran)
         net = float(net or 0)
+        if doc in paid:
+            linked += 1
         if net < 0:
+            # a return comes off the way its money went back; what the system does not say comes off the credit
             ret[k] += net
+            left = net
+            for m in PAY_METHODS:
+                v = max(paid[doc].get(m, 0.0), left) if paid[doc].get(m, 0.0) < 0 else 0.0
+                per[k][m] += v
+                left -= v
+            per[k]["آجل"] += min(left, 0.0)
             continue
         cnt[k] += 1
         left = net
-        if doc in paid:
-            linked += 1
         for m in PAY_METHODS:
             v = min(paid[doc].get(m, 0.0), left)
             per[k][m] += v
@@ -452,29 +459,32 @@ def sales_payment(sc, gran=None):
     rows, labels, series = [], [], {m: [] for m in cols_m}
     tot = [0] + [0.0] * (len(cols_m) + 2)
     for k in period_keys(sc.start, sc.end, gran):
-        vals = [per[k].get(m, 0.0) for m in cols_m]
-        net = sum(vals) + ret[k]
-        rows.append([period_label(k, gran), cnt[k]] + vals + [ret[k] or None, net])
+        vals = [per[k].get(m, 0.0) for m in cols_m]   # already net of returns
+        net = sum(vals)
+        rows.append([period_label(k, gran), cnt[k]] + vals + [net, ret[k] or None])
         labels.append(period_label(k, gran))
         for m, v in zip(cols_m, vals):
             series[m].append(v)
         tot[0] += cnt[k]
-        for i, v in enumerate(vals + [ret[k], net]):
+        for i, v in enumerate(vals + [net, ret[k]]):
             tot[i + 1] += v
     if gran == "day":  # days with no sales add nothing
-        rows = [r for r in rows if r[1] or r[-1]]
+        rows = [r for r in rows if r[1] or r[-2] or r[-1]]
     total = ["المجموع"] + tot
-    notes = ["طريقة الدفع من إيصال القبض المربوط بالفاتورة: نقدي في خزينة، أو في مصرف (تحويل أو بطاقة)، أو صك. "
+    notes = ["كل المبالغ صافية بعد المردودات: المرتجع ينطرح من نفس الطريقة اللي رجعت بيها الفلوس، "
+             "واللي المنظومة ما تقولش كيف رجع ينطرح من الآجل (يخفض حساب الزبون).",
+             "طريقة الدفع من الفاتورة أو من إيصال القبض المربوط بيها: نقدي، أو مصرف (تحويل أو بطاقة)، أو صك. "
              "اللي ما تقبضش مع الفاتورة يطلع آجل.",
-             f"نسبة كل طريقة من المبيعات: " + "، ".join(f"{m} {pct(t, sum(tot[2:2 + len(cols_m)])) * 100:.1f}%"
-                                                     for m, t in zip(cols_m, tot[2:2 + len(cols_m)]) if t) if sum(tot[2:2 + len(cols_m)]) else ""]
+             f"نسبة كل طريقة من صافي المبيعات: " + "، ".join(f"{m} {pct(t, sum(tot[1:1 + len(cols_m)])) * 100:.1f}%"
+                                                     for m, t in zip(cols_m, tot[1:1 + len(cols_m)]) if t) if sum(tot[1:1 + len(cols_m)]) else ""]
     if inv and not linked:
         notes.append("ما فيش إيصالات قبض مربوطة بالفواتير بعد: يحتاج إعادة مزامنة كاملة بعد تحديث الربط، وإلا كل المبيعات تطلع آجل.")
     title = {"day": "المبيعات اليومية حسب طريقة الدفع", "week": "المبيعات الأسبوعية حسب طريقة الدفع",
              "month": "المبيعات الشهرية حسب طريقة الدفع", "quarter": "المبيعات ربع السنوية حسب طريقة الدفع",
              "year": "المبيعات السنوية حسب طريقة الدفع"}[gran]
     return rep("sales_payment", title,
-               [col("الفترة", "text"), col("الفواتير", "int")] + [col(m) for m in cols_m] + [col("المردودات"), col("صافي المبيعات")],
+               [col("الفترة", "text"), col("الفواتير", "int")] + [col(m + " (صافي)") for m in cols_m]
+               + [col("صافي المبيعات"), col("منها مردودات")],
                rows, sc, total, notes=[n for n in notes if n],
                chart={"type": "bar", "labels": labels, "series": [{"name": m, "values": series[m]} for m in cols_m]})
 
