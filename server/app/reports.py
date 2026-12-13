@@ -1384,6 +1384,14 @@ def _expense_cats(sc, gran):
     return per, sorted(tot, key=lambda c: -tot[c])
 
 
+def _one_col(keys, r):
+    """A single period needs no separate total column."""
+    if len(keys) == 1:
+        r["columns"] = r["columns"][:-1]
+        r["rows"] = [row[:-1] for row in r["rows"]]
+    return r
+
+
 def prev_period(start, end):
     """The period of the same length right before [start, end]: whole months shift by months, the rest by days."""
     nxt = end + timedelta(days=1)
@@ -1461,12 +1469,12 @@ def income_statement(sc, gran=None):
     notes = []
     if not any(s.get(k, [0, 0])[1] for k in keys):
         notes.append("تكلفة المبيعات صفر: أضف عمود التكلفة (cost) في ربط المبيعات ليظهر مجمل الربح الصحيح.")
-    return rep(f"income_{gran}", {"week": "قائمة الدخل الأسبوعية", "month": "قائمة الدخل الشهرية", "quarter": "قائمة الدخل ربع السنوية",
+    return _one_col(keys, rep(f"income_{gran}", {"week": "قائمة الدخل الأسبوعية", "month": "قائمة الدخل الشهرية", "quarter": "قائمة الدخل ربع السنوية",
                                   "year": "قائمة الدخل السنوية", "day": "قائمة الدخل اليومية"}[gran],
                [col("البند", "text")] + [col(l) for l in labels] + [col("المجموع")], rows, sc, styles=styles,
                chart={"type": "bar", "labels": labels, "series": [{"name": "صافي المبيعات", "values": net_row[1:-1]},
                                                                   {"name": "صافي الربح", "values": np_row[1:-1]}]},
-               notes=notes, subtitle=f"{sc.period_text} · المبالغ بين قوسين تُطرح")
+               notes=notes, subtitle=f"{sc.period_text} · المبالغ بين قوسين تُطرح"))
 
 
 FIN_WORDS = ("مسحوبات", "شريك", "شركاء", "مستثمر", "قرض", "رأس مال", "راس مال", "تمويل")
@@ -1572,12 +1580,12 @@ def cash_flow(sc, gran=None):
     notes = ["التصنيف حسب نوع الحركة في المنظومة: المسحوبات والشركاء والقروض تمويلية، والتأسيس والأصول استثمارية، والباقي تشغيلي."]
     if sc.exchange:
         notes.append("خزائن شركة الصرافة مش نقدية: ما تدخلش في رصيد النقدية، واللي ينحول ليها أو منها يطلع في بند الحساب الجاري معاها.")
-    return rep(f"cashflow_{gran}", {"week": "قائمة التدفقات النقدية الأسبوعية", "month": "قائمة التدفقات النقدية الشهرية",
+    return _one_col(keys, rep(f"cashflow_{gran}", {"week": "قائمة التدفقات النقدية الأسبوعية", "month": "قائمة التدفقات النقدية الشهرية",
                                     "quarter": "قائمة التدفقات النقدية ربع السنوية", "year": "قائمة التدفقات النقدية السنوية",
                                     "day": "التدفقات النقدية اليومية"}[gran],
                [col("البند", "text")] + [col(l) for l in labels] + [col("المجموع")], rows, sc, styles=styles,
                chart={"type": "bar", "labels": labels, "series": [{"name": "المقبوضات", "values": tin}, {"name": "المدفوعات", "values": tout}]},
-               notes=notes)
+               notes=notes))
 
 
 def _bs_values(sc, at):
