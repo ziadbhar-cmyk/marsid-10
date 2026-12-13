@@ -995,9 +995,9 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "exchange": exchange, "manual": []}
 
 
-FKEYS = ("account", "item", "party", "qty", "cmp", "cols", "top", "nz", "sort", "dir")
+FKEYS = ("account", "branch", "item", "party", "qty", "cmp", "cols", "top", "nz", "sort", "dir")
 FILTERS = contextvars.ContextVar("report_filters", default={})
-FLABEL = {"account": "الخزينة", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "cols": "أعمدة مختارة",
+FLABEL = {"account": "الخزينة", "branch": "الفرع", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "cols": "أعمدة مختارة",
           "top": "أول", "nz": "بدون الصفوف الصفرية", "sort": "مرتب", "dir": ""}
 
 
@@ -1277,7 +1277,7 @@ def report_columns(request: Request, g: str = "", report: str = "", start: str =
     from fastapi.responses import JSONResponse
     if report not in R.REPORTS:
         return JSONResponse({"cols": []})
-    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "item", "party", "qty", "cmp")}
+    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "item", "party", "qty", "cmp")}
     key = (g, report, start, end, gran, tuple(sorted(f.items())), ING.DATA_VERSION["v"])
     if key not in _COLS:
         sc = _scope(db, g, start, end, gran, f=f)
@@ -1298,10 +1298,12 @@ def report_options(g: str = "", kind: str = "item", q: str = "", db=Depends(get_
     sc = _scope(db, g, "", "", "month", f={})
     if not sc:
         return JSONResponse([])
-    base = select(Fact.branch if kind == "account" else Fact.item if kind == "item" else Fact.party).where(Fact.project_id.in_(sc.pids))
-    col_ = Fact.branch if kind == "account" else Fact.item if kind == "item" else Fact.party
+    col_ = Fact.branch if kind in ("account", "branch") else Fact.item if kind == "item" else Fact.party
+    base = select(col_).where(Fact.project_id.in_(sc.pids))
     if kind == "account":
         base = base.where(Fact.dataset == "cash")
+    elif kind == "branch":
+        base = base.where(Fact.dataset.in_(["sales", "purchases"]))
     elif kind == "item":
         base = base.where(Fact.dataset.in_(["sales", "purchases", "stock"]))
     else:
@@ -1309,7 +1311,7 @@ def report_options(g: str = "", kind: str = "item", q: str = "", db=Depends(get_
     base = base.where(col_.isnot(None), col_ != "")
     if q.strip():
         base = base.where(or_(col_.ilike(f"%{q.strip()}%"), Fact.code == q.strip()) if kind == "item" else col_.ilike(f"%{q.strip()}%"))
-    vals = [r[0] for r in db.execute(base.distinct().order_by(col_).limit(300 if kind == "account" else 40)).all()]
+    vals = [r[0] for r in db.execute(base.distinct().order_by(col_).limit(300 if kind in ("account", "branch") else 40)).all()]
     return JSONResponse(vals)
 
 

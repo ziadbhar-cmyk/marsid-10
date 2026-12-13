@@ -108,6 +108,8 @@ class Scope:
         f = self.f
         if f.get("account") and ds == "cash":
             q = q.where(Fact.branch == f["account"])
+        if f.get("branch") and ds in ("sales", "purchases"):
+            q = q.where(Fact.branch == f["branch"])
         if f.get("item") and ds in ("sales", "purchases", "stock", "stock_moves"):
             q = q.where(or_(Fact.item.ilike(f"%{f['item']}%"), Fact.code == f["item"]))
         if f.get("party") and ds in ("sales", "purchases", "cash", "balances", "adjustments"):
@@ -366,6 +368,34 @@ def _sale_doc(extra):
         return (json.loads(extra) or {}).get("فاتورة البيع", "") if extra else ""
     except ValueError:
         return ""
+
+
+def sales_branches(sc):
+    """Each branch (or warehouse the system sells from): invoices, sales, returns, net, cost, profit and its share."""
+    q = sc.base([Fact.project_id, Fact.branch, Fact.doc, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
+                "sales").group_by(Fact.project_id, Fact.branch, Fact.doc)
+    agg = defaultdict(lambda: [0, 0.0, 0.0, 0.0])   # invoices, sales, returns, cost
+    for pid, br, doc, a, c in sc.rows(q):
+        k = (sc.unit.get(pid, ""), br or "بدون فرع")
+        a, c = float(a or 0), float(c or 0)
+        if a < 0:
+            agg[k][2] += a
+        else:
+            agg[k][0] += 1; agg[k][1] += a
+        agg[k][3] += c
+    total_net = sum(v[1] + v[2] for v in agg.values())
+    rows = []
+    for (unit, br), (n, s, r, c) in sorted(agg.items(), key=lambda kv: -(kv[1][1] + kv[1][2])):
+        net = s + r
+        rows.append([unit, br, n, s, r or None, net, c, net - c, pct(net - c, net), pct(net, total_net)])
+    tot = [sum(v[i] for v in agg.values()) for i in range(4)]
+    tnet = tot[1] + tot[2]
+    total = ["المجموع", "", tot[0], tot[1], tot[2], tnet, tot[3], tnet - tot[3], pct(tnet - tot[3], tnet), 1.0 if tnet else None]
+    return rep("sales_branches", "المبيعات حسب الفرع",
+               [col("المنظومة", "text"), col("الفرع", "text"), col("الفواتير", "int"), col("المبيعات"), col("المردودات"),
+                col("صافي المبيعات"), col("التكلفة"), col("مجمل الربح"), col("الهامش", "pct"), col("النصيب من المبيعات", "pct")],
+               rows, sc, total,
+               chart={"type": "hbar", "labels": [r[1] for r in rows][:12], "series": [{"name": "صافي المبيعات", "values": [r[5] for r in rows][:12]}]})
 
 
 def sales_payment(sc, gran=None):
@@ -2059,6 +2089,7 @@ MODULES = OrderedDict([
         ("sales_week", "المبيعات الأسبوعية", lambda sc: sales_period(sc, "week")),
         ("sales_day", "المبيعات اليومية", lambda sc: sales_period(sc, "day")),
         ("sales_payment", "المبيعات حسب طريقة الدفع", lambda sc: sales_payment(sc)),
+        ("sales_branches", "المبيعات حسب الفرع", lambda sc: sales_branches(sc)),
         ("sales_returns", "المردودات", lambda sc: sales_returns(sc)),
     ]}),
     ("stock", {"title": "المخزون", "group": "op", "reports": [
@@ -2517,7 +2548,7 @@ MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 
 # the menu of each section in the top bar: (label, report) — each opens the options page with that report chosen
 SECTION_MENU = {
-    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("طريقة الدفع", "sales_payment")],
+    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("الفروع", "sales_branches"), ("طريقة الدفع", "sales_payment")],
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
     "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
@@ -2560,6 +2591,7 @@ NEEDS_GRAN = {"sales_payment", "cash_payment", "sales_month", "sales_week", "sal
 PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
+    "sales_branches": "كل فرع: الفواتير، الصافي، الربح، النصيب",
     "sales_payment": "كل يوم: نقدي، مصرف، صك، آجل", "cash_payment": "القبض والصرف: نقدي، مصرف، صك",
     "sales_qty": "كم قطعة تباعت من كل صنف، ومن أي وحدة — كميات بس",
     "purchases_qty": "كم قطعة اشترينا من كل صنف — كميات بس",
@@ -2599,7 +2631,7 @@ REPORT_DESC = {
 
 # which filters make sense for each module
 MODULE_FILTERS = {
-    "sales": ["item", "party", "qty"], "purchases": ["item", "party", "qty"], "stock": ["item", "qty"],
+    "sales": ["branch", "item", "party", "qty"], "purchases": ["branch", "item", "party", "qty"], "stock": ["item", "qty"],
     "cash": ["account", "party"], "receivables": ["party"], "payables": ["party"], "adjustments": ["party"],
     "internal": [], "controls": ["item"], "income": ["cmp"], "cashflow": ["cmp"], "balance": ["cmp"], "expenses": [],
 }
