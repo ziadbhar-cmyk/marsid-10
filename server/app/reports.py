@@ -1469,6 +1469,24 @@ def cash_flow(sc, gran=None):
             flows[(cat or "مقبوضات أخرى", "in")][k] += float(i or 0)
         if float(o or 0):
             flows[(cat or "مدفوعات أخرى", "out")][k] -= float(o or 0)
+    if sc.exchange:
+        # money that lands in an exchange box from our side (an internal account or one of our boxes) left our cash
+        # for the exchange company: balance the internal-transfer line and show it as the exchange current account
+        qx = (sc.base([Fact.date, Fact.channel, Fact.party, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
+                      "cash", start=keys[0]).where(Fact.branch.in_(sc.exchange))
+              .group_by(Fact.date, Fact.channel, Fact.party))
+        XL = "الحساب الجاري مع شركة الصرافة"
+        for d, ch, party, i, o in sc.rows(qx):
+            if not d or party in sc.exchange or not (party in sc.internal or ch == "تحويلات داخلية"):
+                continue
+            k = period_key(d, gran)
+            i, o = float(i or 0), float(o or 0)
+            if i:
+                flows[("تحويلات داخلية", "in")][k] += i
+                flows[(XL, "out")][k] -= i
+            if o:
+                flows[("تحويلات داخلية", "out")][k] -= o
+                flows[(XL, "in")][k] += o
     q0 = sc.base([func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
                  start=date(1900, 1, 1), end=keys[0] - timedelta(days=1))
     if sc.exchange:
