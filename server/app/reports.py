@@ -452,12 +452,44 @@ def sales_payment(sc, gran=None):
 def cash_payment(sc, gran=None):
     """Receipts and payments of each day (or period) by method, without transfers between our own boxes."""
     gran = gran or sc.gran
-    q = sc.base([Fact.date, Fact.branch, Fact.channel, Fact.party, Fact.extra, Fact.amount, func.coalesce(Fact.amount2, 0)], "cash")
+    # units whose invoices carry their own payments (Opera POS): sales receipts come from the invoices, which are
+    # live, instead of the ledger, which only has what the system has posted
+    pos = {pid for (pid,) in sc.rows(sc.base([Fact.project_id], "sales").where(Fact.extra.like('%"دفع"%')).distinct())}
+    per = defaultdict(lambda: defaultdict(float))
+    if pos:
+        seen = set()
+        q = sc.base([Fact.project_id, Fact.doc, Fact.date, Fact.extra], "sales").where(
+            Fact.project_id.in_(pos), Fact.extra.like('%"دفع"%'))
+        for pid, doc, d, extra in sc.rows(q):
+            if (pid, doc) in seen or not d:
+                continue
+            seen.add((pid, doc))
+            try:
+                txt = (json.loads(extra) or {}).get("دفع", "")
+            except ValueError:
+                continue
+            k = period_key(d, gran)
+            for part in str(txt).split(";"):
+                name, _, amt = part.rpartition(":")
+                m = invoice_method(name)
+                try:
+                    amt = float(amt)
+                except ValueError:
+                    continue
+                if not m or not amt:
+                    continue
+                if amt > 0:
+                    per[k][("in", m)] += amt
+                else:
+                    per[k][("out", m)] -= amt
+    q = sc.base([Fact.project_id, Fact.date, Fact.branch, Fact.channel, Fact.party, Fact.extra, Fact.amount,
+                 func.coalesce(Fact.amount2, 0)], "cash")
     if sc.exchange:
         q = q.where(Fact.branch.notin_(sc.exchange))
-    per = defaultdict(lambda: defaultdict(float))
-    for d, box, ch, party, extra, i, o in sc.rows(q):
+    for pid, d, box, ch, party, extra, i, o in sc.rows(q):
         if not d or ch == "تحويلات داخلية" or (ch or "").startswith("رصيد افتتاحي"):
+            continue
+        if pid in pos and ch in ("مبيعات نقدية", "مردودات مبيعات"):
             continue
         k = period_key(d, gran)
         m = pay_method(box, extra)
@@ -478,7 +510,9 @@ def cash_payment(sc, gran=None):
     cols = ([col("الفترة", "text")] + [col("مقبوض " + m) for m in PAY_METHODS] + [col("مجموع المقبوضات")]
             + [col("مدفوع " + m) for m in PAY_METHODS] + [col("مجموع المدفوعات"), col("الصافي")])
     return rep("cash_payment", "المقبوضات والمدفوعات حسب طريقة الدفع", cols, rows, sc, ["المجموع"] + tot,
-               notes=["بدون التحويلات بين خزائنكم والأرصدة الافتتاحية" + ("، وبدون خزائن شركة الصرافة" if sc.exchange else "") + ".",
+               notes=["بدون التحويلات بين خزائنكم والأرصدة الافتتاحية" + ("، وبدون خزائن شركة الصرافة" if sc.exchange else "") + "."]
+                     + (["مقبوضات المبيعات ومدفوعات المرتجعات من فواتير نقطة البيع نفسها (لحظية)، والباقي من القيود المرحّلة في المنظومة."] if pos else [])
+                     + [
                       "الصك من نوع الإيصال في المنظومة، والمصرف من اسم الحساب اللي دخلت أو طلعت منه الفلوس، والباقي نقدي."],
                chart={"type": "bar", "labels": labels, "series": [{"name": "المقبوضات", "values": s_in}, {"name": "المدفوعات", "values": s_out}]})
 
