@@ -94,6 +94,9 @@
   <div class="pf" data-k="qty"><label>طريقة العرض</label>
     <div class="pk-chips"><label><input type="radio" name="qty" value="" {{ '' if request.query_params.get('qty') else 'checked' }}> كميات ومبالغ</label>
     <label><input type="radio" name="qty" value="1" {{ 'checked' if request.query_params.get('qty') }}> كميات بس</label></div></div>
+  <div class="pf" data-k="cmp"><label><i class="bi bi-arrow-left-right"></i> مقارنة مع الفترة السابقة</label>
+    <div class="pk-chips"><label><input type="radio" name="cmp" value="" {{ '' if request.query_params.get('cmp') else 'checked' }}> بدون مقارنة</label>
+    <label><input type="radio" name="cmp" value="1" {{ 'checked' if request.query_params.get('cmp') }}> مع المقارنة</label></div></div>
 </div>
 </div>
 
@@ -163,9 +166,10 @@
   async function loadCols(){
     const r=f.querySelector('input[name=report]:checked'); if(!r) return;
     const qty=(shown().includes('qty')&&f.querySelector('input[name=qty]:checked').value)?'1':'';
+    const cmp=(shown().includes('cmp')&&f.querySelector('input[name=cmp]:checked').value)?'1':'';
     const p=new URLSearchParams({report:r.value,g:G(),start:st.value,end:en.value,gran:f.querySelector('#gr').value});
     ['account','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
-    if(qty)p.set('qty','1');
+    if(qty)p.set('qty','1');if(cmp)p.set('cmp','1');
     const key=p.toString(); if(key===colsKey) return; colsKey=key;
     const box=document.getElementById('colbox'); box.innerHTML='<span class="text-muted small">جاري تحميل الأعمدة…</span>';
     const my=++colsReq;
@@ -203,6 +207,7 @@
     if(fl.includes('item')&&document.getElementById('f-item').value) ex.push('صنف: '+document.getElementById('f-item').value);
     if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
     if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
+    if(fl.includes('cmp')&&f.querySelector('input[name=cmp]:checked').value) ex.push('مع مقارنة بالفترة السابقة');
     const cb=[...document.querySelectorAll('#colbox input')]; const con=cb.filter(x=>x.checked).length;
     if(cb.length&&con<cb.length) ex.push(con+' من '+cb.length+' عمود');
     const tp=document.getElementById('f-top'); if(tp&&tp.value&&!tp.disabled) ex.push('أول '+tp.value+' صف');
