@@ -256,15 +256,15 @@ def pwa_manifest():
         "name": "مرصد الأعمال", "short_name": "المرصد", "lang": "ar", "dir": "rtl",
         "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
         "background_color": "#6B4763", "theme_color": "#6B4763",
-        "icons": [{"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
-                  {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
-                  {"src": "/static/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+        "icons": [{"src": "/static/icons/icon-192.png?v=3", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icons/icon-512.png?v=3", "sizes": "512x512", "type": "image/png"},
+                  {"src": "/static/icons/icon-512-maskable.png?v=3", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
     }, media_type="application/manifest+json")
 
 
 SW_JS = """
-const C='marsad-v2';
-self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['/static/style.css','/static/icons/icon-192.png'])))});
+const C='marsad-v3';
+self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(['/static/style.css','/static/icons/icon-192.png?v=3'])))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
