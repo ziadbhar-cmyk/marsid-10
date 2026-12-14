@@ -577,7 +577,7 @@ def pull_orders(o, mp):
                     status = ST_RET
                 elif not gross:
                     status = ST_DRAFT if draft else ST_WAIT
-                elif net < total - 0.5:
+                elif gross < total - 0.5:      # invoiced less than the order (a return is not "partly invoiced")
                     status = ST_PART
                 else:
                     status = _pay_status(net, paid)
@@ -585,7 +585,7 @@ def pull_orders(o, mp):
                 out.append({"uid": f"so-{r['id']}", "date": (r.get("date_order") or "")[:10], "doc_no": r["name"],
                             "salesperson": m2o(r.get("user_id")), "status": status, "customer": m2o(r.get("partner_id")),
                             "invoices": "، ".join(names)[:300], "amount": total, "invoiced": net, "paid": paid,
-                            "x_المتبقي على الزبون": round(net - paid, 3)})
+                            "x_المتبقي على الزبون": round(net - paid, 3), "x_مرتجع": round(max(gross - net, 0), 3)})
     for i, v in invs.items():
         if i in linked or v.get("state") not in ("posted", "draft"):
             continue
@@ -600,7 +600,7 @@ def pull_orders(o, mp):
                     "doc_no": v.get("name") or f"مسودة {i}", "salesperson": m2o(v.get("invoice_user_id")),
                     "status": status, "customer": m2o(v.get("partner_id")), "invoices": "فاتورة بدون أمر بيع",
                     "amount": v.get("amount_total_signed") or 0, "invoiced": net, "paid": paid,
-                    "x_المتبقي على الزبون": round(net - paid, 3)})
+                    "x_المتبقي على الزبون": round(net - paid, 3), "x_مرتجع": 0})
     return out, _stamp(), True
 
 
