@@ -494,9 +494,110 @@ def pull_production(o, mp):
     return out, wm, False
 
 
+# order statuses, in the order the report lists them
+ST_QUOTE = "عرض سعر"
+ST_WAIT = "مؤكد — بانتظار الفوترة"
+ST_DRAFT = "فاتورة مسودة (غير مرحّلة)"
+ST_PART = "مفوتر جزئياً"
+ST_UNPAID = "مفوتر — غير مدفوع"
+ST_PPAID = "مفوتر — مدفوع جزئياً"
+ST_PAID = "مفوتر — مدفوع بالكامل"
+ST_RET = "مرتجع بالكامل"
+ST_CANCEL_OPEN = "ملغي وعليه فاتورة قائمة"
+ST_CANCEL = "ملغي"
+ORDER_STATUSES = [ST_QUOTE, ST_WAIT, ST_DRAFT, ST_PART, ST_UNPAID, ST_PPAID, ST_PAID, ST_RET, ST_CANCEL_OPEN, ST_CANCEL]
+
+
+def _inv_totals(invs):
+    """Posted invoices and credit notes of one order: net invoiced, net paid, gross invoiced, any draft."""
+    net = paid = gross = 0.0
+    draft = False
+    for v in invs:
+        if v.get("move_type") not in ("out_invoice", "out_refund"):
+            continue
+        if v.get("state") == "draft":
+            draft = True
+            continue
+        if v.get("state") != "posted":
+            continue
+        tot = v.get("amount_total_signed") or 0
+        res = v.get("amount_residual_signed") or 0
+        net += tot
+        paid += tot - res
+        if tot > 0:
+            gross += tot
+    return net, paid, gross, draft
+
+
+def _pay_status(net, paid):
+    if paid <= 0.005:
+        return ST_UNPAID
+    if net - paid > 0.5:
+        return ST_PPAID
+    return ST_PAID
+
+
+def pull_orders(o, mp):
+    """Every sale order with where it stands: quotation, confirmed waiting for an invoice, invoiced and how much
+    of it is paid, returned or cancelled. Invoices made without an order are listed on their own."""
+    out = []
+    if not o.has_model("account.move"):
+        return out, mp.watermark_value, True
+    vf = o.pick("account.move", ["name", "move_type", "state", "invoice_date", "date", "partner_id", "invoice_user_id",
+                                 "amount_total_signed", "amount_residual_signed", "payment_state", "invoice_origin"])
+    invs = {}
+    for rows in o.read_all("account.move", [("move_type", "in", ["out_invoice", "out_refund"])], vf):
+        for r in rows:
+            invs[r["id"]] = r
+    linked = set()
+    if o.has_model("sale.order"):
+        f = o.pick("sale.order", ["name", "date_order", "partner_id", "user_id", "amount_total", "state", "invoice_ids"])
+        for rows in o.read_all("sale.order", [], f):
+            for r in rows:
+                ids = r.get("invoice_ids") or []
+                linked.update(ids)
+                mine = [invs[i] for i in ids if i in invs]
+                net, paid, gross, draft = _inv_totals(mine)
+                st = r.get("state")
+                total = r.get("amount_total") or 0
+                if st in ("draft", "sent"):
+                    status = ST_QUOTE
+                elif st == "cancel":
+                    status = ST_CANCEL_OPEN if abs(net) > 0.5 else ST_CANCEL
+                elif gross and net <= 0.5:
+                    status = ST_RET
+                elif not gross:
+                    status = ST_DRAFT if draft else ST_WAIT
+                elif net < total - 0.5:
+                    status = ST_PART
+                else:
+                    status = _pay_status(net, paid)
+                names = [v.get("name") for v in mine if v.get("state") == "posted" and v.get("name")]
+                out.append({"uid": f"so-{r['id']}", "date": (r.get("date_order") or "")[:10], "doc_no": r["name"],
+                            "salesperson": m2o(r.get("user_id")), "status": status, "customer": m2o(r.get("partner_id")),
+                            "invoices": "، ".join(names)[:300], "amount": total, "invoiced": net, "paid": paid,
+                            "x_المتبقي على الزبون": round(net - paid, 3)})
+    for i, v in invs.items():
+        if i in linked or v.get("state") not in ("posted", "draft"):
+            continue
+        net, paid, gross, draft = _inv_totals([v])
+        if v.get("state") == "draft":
+            status = ST_DRAFT
+        elif v.get("move_type") == "out_refund":
+            status = ST_RET
+        else:
+            status = _pay_status(net, paid)
+        out.append({"uid": f"inv-{i}", "date": v.get("invoice_date") or v.get("date"),
+                    "doc_no": v.get("name") or f"مسودة {i}", "salesperson": m2o(v.get("invoice_user_id")),
+                    "status": status, "customer": m2o(v.get("partner_id")), "invoices": "فاتورة بدون أمر بيع",
+                    "amount": v.get("amount_total_signed") or 0, "invoiced": net, "paid": paid,
+                    "x_المتبقي على الزبون": round(net - paid, 3)})
+    return out, _stamp(), True
+
+
 PULLERS = {
     "sales": pull_sales, "purchases": pull_purchases, "stock": pull_stock, "balances": pull_balances,
-    "cash": pull_cash, "expenses": pull_expenses, "production": pull_production,
+    "cash": pull_cash, "expenses": pull_expenses, "production": pull_production, "orders": pull_orders,
 }
 
 

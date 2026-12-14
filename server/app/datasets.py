@@ -124,6 +124,22 @@ DATASETS = {
         },
         "key": ["doc_no", "party", "line"],
     },
+    "orders": {
+        "label": "أوامر البيع وحالة الفوترة (لقطة حالية)",
+        "kind": "snapshot",
+        "fields": {
+            "date": ("date", "تاريخ الأمر أو الفاتورة", True),
+            "doc_no": ("doc", "رقم أمر البيع أو الفاتورة", True),
+            "salesperson": ("branch", "البائع", False),
+            "status": ("channel", "الحالة", True),
+            "customer": ("party", "العميل", False),
+            "invoices": ("item", "الفواتير المرتبطة", False),
+            "amount": ("amount", "قيمة الأمر", True),
+            "invoiced": ("amount2", "المفوتر (صافي بعد المرتجعات)", False),
+            "paid": ("fx", "المدفوع", False),
+        },
+        "key": ["doc_no"],
+    },
     "stock": {
         "label": "المخزون (لقطة حالية)",
         "kind": "snapshot",
