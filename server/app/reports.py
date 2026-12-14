@@ -1108,40 +1108,51 @@ ORDER_STATUSES = ["عرض سعر", "مؤكد — بانتظار الفوترة",
 def sales_status(sc):
     """Odoo units: every sale order (and invoice without an order) grouped by where it stands."""
     q = (sc.base([Fact.doc, Fact.date, Fact.party, Fact.branch, Fact.channel, Fact.item, Fact.amount,
-                  func.coalesce(Fact.amount2, 0), func.coalesce(Fact.fx, 0)], "orders")
+                  func.coalesce(Fact.amount2, 0), func.coalesce(Fact.fx, 0), Fact.extra], "orders")
          .order_by(Fact.date, Fact.doc))
-    groups = OrderedDict((s, []) for s in ORDER_STATUSES)
-    for doc, d, party, who, st, invs, amt, inv, paid in sc.rows(q):
-        groups.setdefault(st or "غير محدد", []).append(
-            [doc, d, party or "", who or "", invs or "", float(amt or 0), float(inv or 0), float(paid or 0)])
+    nz = lambda v: v if v is not None and abs(v) > 0.005 else None     # zero shows as an empty cell, everywhere
+    closed = ("ملغي", "ملغي وعليه فاتورة قائمة", "مرتجع بالكامل", "عرض سعر")
+    groups = OrderedDict((st, []) for st in ORDER_STATUSES)
+    for doc, d, party, who, st, invs, amt, inv, paid, extra in sc.rows(q):
+        try:
+            ret = float((json.loads(extra) or {}).get("مرتجع", 0) or 0) if extra else 0.0
+        except (ValueError, TypeError):
+            ret = 0.0
+        st = st or "غير محدد"
+        amt, inv, paid = float(amt or 0), float(inv or 0), float(paid or 0)
+        rest = inv - paid
+        # what is still to be invoiced: the order less what was invoiced before any return
+        un = max(amt - (inv + ret), 0.0) if st not in closed else 0.0
+        groups.setdefault(st, []).append([doc, d, party or "", who or "", invs or "", amt, inv, ret, paid, rest, un])
     rows, styles, labels, vals = [], [], [], []
-    tot = [0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    tot = [0] + [0.0] * 6
     for st, lst in groups.items():
         if not lst:
             continue
-        a = sum(r[5] for r in lst); i = sum(r[6] for r in lst); p = sum(r[7] for r in lst)
-        open_inv = sum(max(r[6] - r[7], 0) for r in lst)
-        not_inv = sum(max(r[5] - r[6], 0) for r in lst) if st not in ("ملغي", "ملغي وعليه فاتورة قائمة", "مرتجع بالكامل") else 0.0
-        rows.append([f"{st} ({len(lst)})", None, "", "", "", a, i, p, open_inv, not_inv or None])
+        sums = [sum(r[j] for r in lst) for j in range(5, 11)]
+        sums[4] = sum(max(r[9], 0) for r in lst)          # open balance: only what customers still owe
+        rows.append([f"{st} ({len(lst)})", None, "", "", ""] + [nz(v) for v in sums])
         styles.append("sub")
-        labels.append(st); vals.append(a)
+        labels.append(st); vals.append(sums[0])
         for r in lst:
-            rest = r[6] - r[7]
-            un = r[5] - r[6] if st not in ("ملغي", "ملغي وعليه فاتورة قائمة", "مرتجع بالكامل") else 0
-            rows.append(r + [rest if abs(rest) > 0.005 else None, un if un > 0.005 else None])
+            rows.append(r[:5] + [nz(v) for v in r[5:]])
             styles.append("warn" if st == "ملغي وعليه فاتورة قائمة" else "")
-        tot[0] += len(lst); tot[1] += a; tot[2] += i; tot[3] += p; tot[4] += open_inv; tot[5] += not_inv
+        tot[0] += len(lst)
+        for j in range(6):
+            tot[j + 1] += sums[j]
     notes = ["الحالة من أودو مباشرة: عرض السعر ما تأكدش، والمؤكد بانتظار الفوترة ما عليه حتى فاتورة مرحّلة، "
-             "والمفوتر جزئياً فاتورته أقل من قيمة الأمر، والمدفوع من الفواتير المرحّلة بعد المرتجعات.",
-             "المتبقي على الزبون = المفوتر − المدفوع. غير مفوتر بعد = قيمة الأمر − المفوتر.",
+             "والمفوتر جزئياً فاتورته أقل من قيمة الأمر.",
+             "المفوتر صافي بعد المرتجعات، والمرتجع مبين في عموده. المتبقي على الزبون = المفوتر − المدفوع. "
+             "غير مفوتر بعد = قيمة الأمر − (المفوتر + المرتجع).",
+             "الخانة الفاضية معناها صفر.",
              "\"ملغي وعليه فاتورة قائمة\": الأمر تلغى لكن فاتورته لسه مرحّلة في أودو — تحتاج إشعار دائن أو مراجعة."]
     if not tot[0]:
         notes.insert(0, "التقرير هذا للوحدات المربوطة بأودو بس (مثل محل دكاني). اختار الوحدة من فوق.")
     return rep("sales_status", "المبيعات حسب حالة الفاتورة",
                [col("الحالة / المستند", "text"), col("التاريخ", "date"), col("الزبون", "text"), col("البائع", "text"),
-                col("الفواتير", "text"), col("قيمة الأمر"), col("المفوتر"), col("المدفوع"), col("المتبقي على الزبون"),
-                col("غير مفوتر بعد")],
-               rows, sc, [f"المجموع ({tot[0]})", None, "", "", "", tot[1], tot[2], tot[3], tot[4], tot[5]],
+                col("الفواتير", "text"), col("قيمة الأمر"), col("المفوتر (صافي)"), col("المرتجع"), col("المدفوع"),
+                col("المتبقي على الزبون"), col("غير مفوتر بعد")],
+               rows, sc, [f"المجموع ({tot[0]})", None, "", "", ""] + [nz(v) for v in tot[1:]],
                styles=styles, notes=notes,
                chart={"type": "hbar", "labels": labels, "series": [{"name": "قيمة الأوامر", "values": vals}]})
 
