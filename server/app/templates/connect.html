@@ -24,12 +24,12 @@
       <input name="url" class="form-control mono" value="{{ c.url or '' }}" placeholder="https://company.odoo.com" required></div>
     <div class="col-md-6"><label class="form-label">اسم قاعدة البيانات</label>
       <input name="db_name" class="form-control mono" value="{{ c.db or '' }}" placeholder="company" required>
-      <div class="form-text">تجده في صفحة الدخول أو في /web/database/selector</div></div>
+      <div class="form-text">على أودو أونلاين تلقاه في وضع المطور فوق جنب اسم المستخدم (مثل company-production-12345)، أو في /web/database/selector</div></div>
     <div class="col-md-6"><label class="form-label">اسم المستخدم (البريد)</label>
       <input name="username" class="form-control mono" value="{{ c.username or '' }}" required></div>
     <div class="col-md-6"><label class="form-label">كلمة المرور أو مفتاح API</label>
       <input name="password" type="password" class="form-control mono" value="{{ c.password or '' }}" required>
-      <div class="form-text">الأفضل: مستخدم مخصص للقراءة + مفتاح API من (الإعدادات ← الأمان ← مفاتيح API)</div></div>
+      <div class="form-text">مفتاح API لمستخدم مخصص للقراءة: صورة المستخدم ← ملفي الشخصي ← الأمان ← مفاتيح API ← مفتاح جديد. على أودو 19 فما فوق يتربط بواجهة JSON-2 الجديدة، وعلى القديم بـ XML-RPC.</div></div>
   </div>
   <div id="odooRes" class="mt-3"></div>
   <div class="mt-3 d-flex gap-2">
