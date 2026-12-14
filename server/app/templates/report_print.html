@@ -105,7 +105,6 @@ tr.pct td{color:#5B6B78}
   <div class="rep">
     {% if reps|length > 1 %}<h4>{{ r.title }}</h4>{% endif %}
     <div class="rsub">{{ r.subtitle }}</div>
-    {% if charts and r.chart and r.rows %}<div class="chart">{{ svg(r.chart, 700, 200)|safe }}</div>{% endif %}
     {% if r.rows %}
     <table class="{{ density(r.columns) }}">
       <colgroup>{% for w in col_widths(r.columns) %}<col style="width:{{ w }}%">{% endfor %}</colgroup>
@@ -119,6 +118,7 @@ tr.pct td{color:#5B6B78}
     </table>
     {% if r.rows|length > max_rows %}<div class="note">يظهر أول {{ max_rows }} سطر من {{ r.rows|length }}. الكشف الكامل في ملف Excel.</div>{% endif %}
     {% else %}<div class="note">لا توجد بيانات لهذه الفترة.</div>{% endif %}
+    {% if charts and r.chart and r.rows %}<div class="chart" style="margin-top:3mm">{{ svg(r.chart, 700, 200)|safe }}</div>{% endif %}
     {% for n in r.notes %}<div class="note">• {{ n }}</div>{% endfor %}
   </div>
   {% endfor %}

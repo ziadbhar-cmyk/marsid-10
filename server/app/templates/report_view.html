@@ -40,7 +40,6 @@
   <a class="btn btn-sm btn-outline-secondary" href="/reports/print?g={{ sc.group.id }}&report={{ rkey(r.key) }}&{{ qs_nog }}&auto=1" target="_blank">PDF</a>{% endif %}</div></div>
   <div class="small text-muted mb-2">{{ r.subtitle }}</div>{% endif %}
   {% if r.info %}<div class="d-flex flex-wrap gap-2 mb-3">{% for k, v in r.info.items() %}<div style="background:#F6F8FA;border:1px solid var(--line);border-radius:8px;padding:6px 12px"><div class="small text-muted">{{ k }}</div><div style="font-weight:700">{{ v }}</div></div>{% endfor %}</div>{% endif %}
-  {% if r.chart and r.rows %}<div class="mb-3 rv-chart" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% if r.rows %}
   <div class="scroll rv-scroll"><table class="tbl">
     <thead style="position:sticky;top:0;background:#fff"><tr>{% for c in r.columns %}<th class="{{ 'num' if c.kind != 'text' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
@@ -50,6 +49,7 @@
       {% if r.total %}<tr style="font-weight:700;background:#F1F1F4">{% for c in r.columns %}<td class="{{ 'num' if c.kind != 'text' }}">{{ fmt(r.total[loop.index0], c.kind) }}</td>{% endfor %}</tr>{% endif %}
     </tbody></table></div>
   {% else %}<div class="text-muted">لا توجد بيانات لهذه الفترة.</div>{% endif %}
+  {% if r.chart and r.rows %}<div class="mt-3 mb-2 rv-chart" style="max-width:980px">{{ svg(r.chart, 900, 230)|safe }}</div>{% endif %}
   {% for n in r.notes %}<div class="small text-muted mt-2">• {{ n }}</div>{% endfor %}
 </div></div>
 {% endfor %}{% endfor %}
