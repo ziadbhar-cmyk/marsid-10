@@ -1,15 +1,33 @@
-"""Odoo connector over the standard XML-RPC external API (works on Odoo 12 → 18+).
+"""Odoo connector — reads only.
 
-Needs: url, db, username (login email) and password or API key.
-Reads only. Each dataset keeps its own watermark (write_date) in Mapping.
+Two transports, picked automatically:
+  * JSON-2 (Odoo 19+, /json/2/<model>/<method> with an API key) — the API Odoo is moving to;
+  * XML-RPC (/xmlrpc/2, Odoo 12 → 19) — deprecated by Odoo, removed on Odoo Online 21.1.
+
+Needs: url, db, username (login email) and an API key (or the password, XML-RPC only).
+
+What is pulled, and from where:
+  sales      posted customer invoices and credit notes, line by line (what was really sold and returned),
+             plus POS orders that were not invoiced. Down payments (العرابين) are marked on their lines.
+  cash       every posted line on a cash/bank account, so payments, transfers, expenses and salaries
+             paid from a box or a bank all show, with the payment method and the invoice they settle.
+  purchases  confirmed purchase orders.
+  stock      current quantities and value per warehouse.
+  balances   customer and supplier balances.
+  expenses   posted lines on expense accounts (cost of goods sold is left out — it is in sales).
+  production finished manufacturing orders.
 """
+import json
+import urllib.error
+import urllib.request
 import xmlrpc.client
-from datetime import datetime
+from collections import defaultdict
 
 from ..db import Mapping, log, now
 from ..ingest import upsert
 
 BATCH = 2000
+CHUNK = 500   # ids per read() call
 
 
 class Odoo:
@@ -18,31 +36,95 @@ class Odoo:
         self.db = db
         self.username = username
         self.password = password
+        self.timeout = timeout
+        self.mode = None          # "json2" | "xmlrpc"
         transport = _TimeoutTransport(timeout) if self.url.startswith("http:") else _TimeoutSafeTransport(timeout)
         self.common = xmlrpc.client.ServerProxy(f"{self.url}/xmlrpc/2/common", transport=transport, allow_none=True)
         self.models = xmlrpc.client.ServerProxy(f"{self.url}/xmlrpc/2/object", transport=transport, allow_none=True)
         self.uid = None
         self._fields = {}
+        self._models = {}
+
+    # ------------------------------------------------------------ transport
+    def _json2(self, model, method, body):
+        req = urllib.request.Request(
+            f"{self.url}/json/2/{model}/{method}", data=json.dumps(body, default=str).encode(), method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8", "Authorization": f"bearer {self.password}",
+                     "X-Odoo-Database": self.db, "User-Agent": "marsad"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode() or "null")
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read().decode()).get("message") or str(e)
+            except Exception:
+                msg = str(e)
+            raise RuntimeError(f"أودو رد بخطأ {e.code}: {msg}") from None
 
     def login(self):
+        """Try JSON-2 first (needs an API key); fall back to XML-RPC."""
+        try:
+            ctx = self._json2("res.users", "context_get", {})
+            if isinstance(ctx, dict):
+                self.mode = "json2"
+                uid = ctx.get("uid")
+                if not uid:
+                    found = self._json2("res.users", "search", {"domain": [["login", "=", self.username]], "limit": 1})
+                    uid = found[0] if found else 0
+                self.uid = uid or -1
+                ver = self._version_json()
+                return {"server_version": ver, "transport": "JSON-2"}
+        except Exception:
+            self.mode = None
         version = self.common.version()
         self.uid = self.common.authenticate(self.db, self.username, self.password, {})
         if not self.uid:
-            raise PermissionError("فشل تسجيل الدخول: تأكد من اسم المستخدم وكلمة المرور / مفتاح API واسم قاعدة البيانات")
+            raise PermissionError("فشل تسجيل الدخول: تأكد من اسم المستخدم ومفتاح API واسم قاعدة البيانات")
+        self.mode = "xmlrpc"
+        version = dict(version)
+        version["transport"] = "XML-RPC"
         return version
 
-    def call(self, model, method, *args, **kw):
-        return self.models.execute_kw(self.db, self.uid, self.password, model, method, list(args), kw)
-
-    def has_model(self, model):
+    def _version_json(self):
         try:
-            return bool(self.call("ir.model", "search_count", [("model", "=", model)]))
+            req = urllib.request.Request(f"{self.url}/web/version", headers={"User-Agent": "marsad"})
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode()).get("version", "?")
         except Exception:
-            return False
+            return "?"
+
+    def kw(self, model, method, ids=None, **kw):
+        """Call a model method with named arguments; `ids` is the recordset for record methods (read)."""
+        if self.mode == "json2":
+            body = dict(kw)
+            if ids is not None:
+                body["ids"] = list(ids)
+            return self._json2(model, method, body)
+        args = [list(ids)] if ids is not None else []
+        if method in ("search_read", "search_count", "search") and "domain" in kw:
+            args = [kw.pop("domain")]
+        return self.models.execute_kw(self.db, self.uid, self.password, model, method, args, kw)
+
+    # kept for older callers: call(model, method, domain, **kw)
+    def call(self, model, method, *args, **kw):
+        if method in ("search_read", "search_count", "search") and args:
+            return self.kw(model, method, domain=args[0], **kw)
+        if method == "read" and args:
+            return self.kw(model, method, ids=args[0], **kw)
+        return self.kw(model, method, **kw)
+
+    # ------------------------------------------------------------ helpers
+    def has_model(self, model):
+        if model not in self._models:
+            try:
+                self._models[model] = bool(self.kw("ir.model", "search_count", domain=[("model", "=", model)]))
+            except Exception:
+                self._models[model] = False
+        return self._models[model]
 
     def fields(self, model):
         if model not in self._fields:
-            self._fields[model] = set(self.call(model, "fields_get", attributes=["type"]).keys())
+            self._fields[model] = set(self.kw(model, "fields_get", attributes=["type"]).keys())
         return self._fields[model]
 
     def pick(self, model, wanted):
@@ -52,14 +134,21 @@ class Odoo:
     def read_all(self, model, domain, fields, order="id"):
         offset = 0
         while True:
-            rows = self.call(model, "search_read", domain, fields=fields, offset=offset,
-                             limit=BATCH, order=order)
+            rows = self.kw(model, "search_read", domain=domain, fields=fields, offset=offset, limit=BATCH, order=order)
             if not rows:
                 break
             yield rows
             if len(rows) < BATCH:
                 break
             offset += BATCH
+
+    def read_ids(self, model, ids, fields):
+        out = {}
+        ids = [i for i in dict.fromkeys(ids) if i]
+        for i in range(0, len(ids), CHUNK):
+            for r in self.kw(model, "read", ids=ids[i:i + CHUNK], fields=fields):
+                out[r["id"]] = r
+        return out
 
 
 class _TimeoutTransport(xmlrpc.client.Transport):
@@ -88,6 +177,10 @@ def m2o(v):
     return v[1] if isinstance(v, (list, tuple)) and len(v) > 1 else ""
 
 
+def m2o_id(v):
+    return v[0] if isinstance(v, (list, tuple)) and v else (v if isinstance(v, int) else None)
+
+
 def client_for(project):
     c = project.conn
     return Odoo(c.get("url", ""), c.get("db", ""), c.get("username", ""), c.get("password", ""))
@@ -96,10 +189,11 @@ def client_for(project):
 def test_connection(conn):
     o = Odoo(conn["url"], conn["db"], conn["username"], conn["password"], timeout=30)
     version = o.login()
-    companies = [c["name"] for c in o.call("res.company", "search_read", [], fields=["name"], limit=10)]
+    companies = [c["name"] for c in o.kw("res.company", "search_read", domain=[], fields=["name"], limit=10)]
     mods = [m for m in ("sale", "point_of_sale", "purchase", "stock", "account", "mrp")
-            if o.call("ir.module.module", "search_count", [("name", "=", m), ("state", "=", "installed")])]
-    return {"version": version.get("server_version", "?"), "companies": companies, "modules": mods}
+            if o.kw("ir.module.module", "search_count", domain=[("name", "=", m), ("state", "=", "installed")])]
+    return {"version": f"{version.get('server_version', '?')} ({version.get('transport', '')})",
+            "companies": companies, "modules": mods}
 
 
 # ---------------------------------------------------------------- datasets
@@ -117,36 +211,95 @@ def _wm(rows, current):
     return best
 
 
+def _stamp():
+    return now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _acc_types(o):
+    return "account_type" in o.fields("account.account")
+
+
 def pull_sales(o, mp):
+    """Posted customer invoices and credit notes, line by line. Full snapshot each time, so an invoice
+    that is reset to draft, cancelled or reversed later is reflected too."""
     out = []
-    wm = mp.watermark_value
-    if o.has_model("sale.order"):
-        f = o.pick("sale.order", ["name", "date_order", "partner_id", "amount_total", "team_id",
-                                  "warehouse_id", "margin", "state", "write_date"])
-        dom = [("state", "in", ["sale", "done"]), ("write_date", ">", _since(mp))]
-        for rows in o.read_all("sale.order", dom, f, order="write_date"):
+    if o.has_model("account.move") and _acc_types(o):
+        aml = "account.move.line"
+        f = o.pick(aml, ["move_id", "move_name", "date", "partner_id", "product_id", "name", "quantity",
+                         "balance", "display_type", "account_id"])
+        dom = [("move_id.move_type", "in", ["out_invoice", "out_refund"]), ("parent_state", "=", "posted")]
+        dom_prod = dom + ([("display_type", "=", "product")] if "display_type" in o.fields(aml) else
+                          [("exclude_from_invoice_tab", "=", False)])
+        lines = [r for rows in o.read_all(aml, dom_prod, f) for r in rows]
+        # cost of goods sold posted with the invoice (perpetual / anglo-saxon valuation)
+        cogs = defaultdict(float)
+        for rows in o.read_all(aml, dom + [("account_id.account_type", "=", "expense_direct_cost")],
+                               ["move_id", "product_id", "balance"]):
+            for r in rows:
+                cogs[(m2o_id(r.get("move_id")), m2o_id(r.get("product_id")))] += r.get("balance") or 0
+        down = set()
+        if "sale_line_ids" in o.fields(aml) and o.has_model("sale.order.line"):
+            try:
+                for rows in o.read_all(aml, dom_prod + [("sale_line_ids.is_downpayment", "=", True)], ["id"]):
+                    down.update(r["id"] for r in rows)
+            except Exception:
+                pass
+        mf = o.pick("account.move", ["move_type", "invoice_user_id", "team_id", "invoice_origin", "payment_state",
+                                     "ref", "reversed_entry_id"])
+        moves = o.read_ids("account.move", [m2o_id(r.get("move_id")) for r in lines], mf)
+        used_cogs = set()
+        for r in lines:
+            mid = m2o_id(r.get("move_id"))
+            mv = moves.get(mid, {})
+            refund = mv.get("move_type") == "out_refund"
+            amount = -(r.get("balance") or 0)          # company currency; credit notes come out negative
+            qty = r.get("quantity") or 0
+            if refund:
+                qty = -abs(qty)
+            if not amount and not qty:
+                continue
+            pid = m2o_id(r.get("product_id"))
+            cost = None
+            if (mid, pid) in cogs and (mid, pid) not in used_cogs:
+                cost = cogs[(mid, pid)]
+                used_cogs.add((mid, pid))
+            is_down = r["id"] in down
+            item = m2o(r.get("product_id")) or (r.get("name") or "").split("\n")[0]
+            if is_down:
+                item = "عربون (دفعة مقدمة)" if amount >= 0 else "خصم عربون مستلم سابقاً"
+            row = {"uid": f"aml-{r['id']}", "date": r.get("date"), "doc_no": r.get("move_name") or m2o(r.get("move_id")),
+                   "customer": m2o(r.get("partner_id")), "branch": m2o(mv.get("team_id")),
+                   "channel": "مرتجع" if refund else ("عربون" if is_down else "فاتورة"),
+                   "item": item[:300], "item_code": str(pid or ""), "qty": qty, "amount": amount, "cost": cost,
+                   "x_البائع": m2o(mv.get("invoice_user_id")), "x_أمر البيع": mv.get("invoice_origin") or "",
+                   "x_حالة الدفع": mv.get("payment_state") or ""}
+            if is_down:
+                row["x_عربون"] = "نعم"
+            if mv.get("reversed_entry_id"):
+                row["x_عكس الفاتورة"] = m2o(mv.get("reversed_entry_id"))
+            out.append(row)
+    elif o.has_model("sale.order"):   # very old Odoo without account.move: fall back to confirmed orders
+        f = o.pick("sale.order", ["name", "date_order", "partner_id", "amount_total", "team_id", "warehouse_id",
+                                  "margin", "user_id"])
+        for rows in o.read_all("sale.order", [("state", "in", ["sale", "done"])], f):
             for r in rows:
                 margin = r.get("margin")
-                out.append({"uid": f"so-{r['id']}", "date": (r.get("date_order") or "")[:10],
-                            "doc_no": r["name"], "customer": m2o(r.get("partner_id")),
-                            "branch": m2o(r.get("warehouse_id")) or m2o(r.get("team_id")),
-                            "channel": "مبيعات", "amount": r.get("amount_total") or 0,
+                out.append({"uid": f"so-{r['id']}", "date": (r.get("date_order") or "")[:10], "doc_no": r["name"],
+                            "customer": m2o(r.get("partner_id")),
+                            "branch": m2o(r.get("warehouse_id")) or m2o(r.get("team_id")), "channel": "مبيعات",
+                            "amount": r.get("amount_total") or 0, "x_البائع": m2o(r.get("user_id")),
                             "cost": (r.get("amount_total") or 0) - margin if isinstance(margin, (int, float)) else None})
-            wm = _wm(rows, wm)
-    if o.has_model("pos.order"):
-        f = o.pick("pos.order", ["name", "date_order", "partner_id", "amount_total", "config_id",
-                                 "margin", "state", "write_date"])
-        dom = [("state", "in", ["paid", "done", "invoiced"]), ("write_date", ">", _since(mp))]
-        for rows in o.read_all("pos.order", dom, f, order="write_date"):
+    if o.has_model("pos.order"):      # POS tickets that were not turned into invoices
+        f = o.pick("pos.order", ["name", "date_order", "partner_id", "amount_total", "config_id", "margin", "user_id"])
+        for rows in o.read_all("pos.order", [("state", "in", ["paid", "done"])], f):
             for r in rows:
                 margin = r.get("margin")
                 out.append({"uid": f"pos-{r['id']}", "date": (r.get("date_order") or "")[:10],
                             "doc_no": r["name"], "customer": m2o(r.get("partner_id")) or "نقدي",
                             "branch": m2o(r.get("config_id")), "channel": "نقطة بيع",
-                            "amount": r.get("amount_total") or 0,
+                            "amount": r.get("amount_total") or 0, "x_البائع": m2o(r.get("user_id")),
                             "cost": (r.get("amount_total") or 0) - margin if isinstance(margin, (int, float)) else None})
-            wm = _wm(rows, wm)
-    return out, wm, False
+    return out, _stamp(), True
 
 
 def pull_purchases(o, mp):
@@ -174,9 +327,10 @@ def pull_stock(o, mp):
     for rows in o.read_all("stock.quant", dom, f):
         for r in rows:
             out.append({"uid": f"q-{r['id']}", "item": m2o(r.get("product_id")),
+                        "item_code": str(m2o_id(r.get("product_id")) or ""),
                         "warehouse": m2o(r.get("warehouse_id")) or m2o(r.get("location_id")),
                         "qty": r.get("quantity") or 0, "value": r.get("value") or 0})
-    return out, now().strftime("%Y-%m-%d %H:%M:%S"), True
+    return out, _stamp(), True
 
 
 def pull_balances(o, mp):
@@ -185,59 +339,142 @@ def pull_balances(o, mp):
     if "credit" not in f:
         return out, mp.watermark_value, True
     try:
-        rows_iter = o.read_all("res.partner", ["|", ("credit", "!=", 0), ("debit", "!=", 0)], f)
-        for rows in rows_iter:
+        for rows in o.read_all("res.partner", ["|", ("credit", "!=", 0), ("debit", "!=", 0)], f):
             for r in rows:
                 if r.get("credit"):
                     out.append({"party_type": "عميل", "party": r["name"], "balance": r["credit"]})
                 if r.get("debit"):
                     out.append({"party_type": "مورد", "party": r["name"], "balance": r["debit"]})
-    except xmlrpc.client.Fault:
+    except (xmlrpc.client.Fault, RuntimeError):
         pass
-    return out, now().strftime("%Y-%m-%d %H:%M:%S"), True
+    return out, _stamp(), True
+
+
+# a counterpart account type -> what kind of cash movement it is
+_KIND = {
+    "expense": "مصروفات", "expense_depreciation": "مصروفات", "expense_direct_cost": "مصروفات",
+    "asset_prepayments": "مصروفات مدفوعة مقدماً", "asset_fixed": "شراء أصول", "asset_non_current": "شراء أصول",
+    "income": "إيرادات أخرى", "income_other": "إيرادات أخرى",
+    "equity": "رصيد افتتاحي / حساب المالك", "equity_unaffected": "رصيد افتتاحي",
+    "liability_payable": "دفع مورد", "asset_receivable": "تحصيل من زبون",
+}
+
+
+def _kind_of(lines, cash_ids):
+    """What the other side of a journal entry says about the cash movement."""
+    other = [l for l in lines if m2o_id(l.get("account_id")) not in cash_ids]
+    if not other:
+        return "تحويلات داخلية"
+    names = " ".join(m2o(l.get("account_id")) for l in other)
+    if any(w in names for w in ("مرتب", "رواتب", "راتب", "Salar", "salar")):
+        return "رواتب"
+    if any(w in names for w in ("موظف", "سلف", "عهد")):
+        return "رواتب وسلف موظفين"
+    if any(w in names for w in ("Opening", "افتتاح")):
+        return "رصيد افتتاحي"
+    for l in other:
+        k = _KIND.get(l.get("_type"))
+        if k:
+            return k
+    return "أخرى"
 
 
 def pull_cash(o, mp):
-    out, wm = [], mp.watermark_value
-    model = "account.bank.statement.line"
-    if not o.has_model(model):
-        return out, wm, False
-    f = o.pick(model, ["date", "journal_id", "amount", "payment_ref", "name", "move_id", "write_date"])
-    for rows in o.read_all(model, [("write_date", ">", _since(mp))], f, order="write_date"):
-        for r in rows:
-            amt = r.get("amount") or 0
-            out.append({"uid": f"bsl-{r['id']}", "date": r.get("date"), "doc_no": m2o(r.get("move_id")),
-                        "account": m2o(r.get("journal_id")),
-                        "description": r.get("payment_ref") or r.get("name") or "",
-                        "amount_in": amt if amt > 0 else 0, "amount_out": -amt if amt < 0 else 0})
-        wm = _wm(rows, wm)
-    return out, wm, False
+    """Every posted line on a cash or bank account (full snapshot): receipts, payments, transfers between
+    our own boxes, expenses and salaries paid from a box, with the method and the invoice they settle."""
+    out = []
+    if not _acc_types(o):
+        return out, mp.watermark_value, True
+    accs = {a["id"]: a for a in o.kw("account.account", "search_read", domain=[("account_type", "=", "asset_cash")],
+                                     fields=["code", "name"])}
+    if not accs:
+        return out, _stamp(), True
+    box = {aid: a["name"] for aid, a in accs.items()}
+    kind = {aid: "" for aid in accs}   # "" cash, "مصرف" bank, "بطاقة" card clearing
+    for j in o.kw("account.journal", "search_read", domain=[("type", "in", ["bank", "cash"])],
+                  fields=["name", "type", "default_account_id"]):
+        aid = m2o_id(j.get("default_account_id"))
+        if aid in accs:
+            box[aid] = j["name"]
+            if j["type"] == "bank":
+                kind[aid] = "بطاقة" if ("بطاق" in j["name"] or "معاملات" in j["name"] or "card" in j["name"].lower()) else "مصرف"
+    aml = "account.move.line"
+    f = o.pick(aml, ["move_id", "move_name", "date", "partner_id", "name", "ref", "debit", "credit",
+                     "account_id", "payment_id"])
+    lines = [r for rows in o.read_all(aml, [("account_id", "in", list(accs)), ("parent_state", "=", "posted")], f)
+             for r in rows]
+    # payments: who paid, how, and which invoices they settle
+    pf = o.pick("account.payment", ["partner_type", "payment_type", "payment_method_line_id", "reconciled_invoice_ids"])
+    pays = o.read_ids("account.payment", [m2o_id(r.get("payment_id")) for r in lines], pf) if "payment_id" in f else {}
+    inv_ids = [i for p in pays.values() for i in (p.get("reconciled_invoice_ids") or [])[:1]]
+    inv_names = {k: v.get("name") for k, v in o.read_ids("account.move", inv_ids, ["name"]).items()}
+    # entries that are not payments: look at their other lines to name the movement
+    plain = {m2o_id(r.get("move_id")) for r in lines if not m2o_id(r.get("payment_id"))}
+    by_move = defaultdict(list)
+    if plain:
+        acc_type = {}
+        for rows in o.read_all(aml, [("move_id", "in", list(plain))], ["move_id", "account_id"]):
+            for r in rows:
+                by_move[m2o_id(r.get("move_id"))].append(r)
+                acc_type[m2o_id(r.get("account_id"))] = None
+        for a in o.read_ids("account.account", list(acc_type), ["account_type"]).values():
+            acc_type[a["id"]] = a.get("account_type")
+        for lst in by_move.values():
+            for l in lst:
+                l["_type"] = acc_type.get(m2o_id(l.get("account_id")))
+    for r in lines:
+        aid = m2o_id(r.get("account_id"))
+        mid = m2o_id(r.get("move_id"))
+        pay = pays.get(m2o_id(r.get("payment_id")))
+        method = ""
+        invoice = ""
+        if pay:
+            method = m2o(pay.get("payment_method_line_id"))
+            ri = (pay.get("reconciled_invoice_ids") or [])[:1]
+            invoice = inv_names.get(ri[0], "") if ri else ""
+            if pay.get("partner_type") == "customer":
+                cat = "مبيعات نقدية" if pay.get("payment_type") == "inbound" else "مردودات مبيعات"
+            else:
+                cat = "دفع مورد" if pay.get("payment_type") == "outbound" else "مرتجع من مورد"
+        else:
+            cat = _kind_of(by_move.get(mid, []), set(accs))
+        row = {"uid": f"aml-{r['id']}", "date": r.get("date"), "doc_no": r.get("move_name") or m2o(r.get("move_id")),
+               "account": box.get(aid, m2o(r.get("account_id"))), "category": cat,
+               "party": m2o(r.get("partner_id")),
+               "description": (r.get("name") or r.get("ref") or "")[:300],
+               "amount_in": r.get("debit") or 0, "amount_out": r.get("credit") or 0}
+        if kind.get(aid):
+            row["x_طريقة الدفع"] = kind[aid]
+        if method:
+            row["x_وسيلة الدفع في أودو"] = method
+        if invoice:
+            row["x_فاتورة البيع"] = invoice
+        out.append(row)
+    return out, _stamp(), True
 
 
 def pull_expenses(o, mp):
     out, wm = [], mp.watermark_value
     model = "account.move.line"
     fields = o.fields(model)
-    if "account_type" in o.fields("account.account"):
-        dom = [("account_id.account_type", "in", ["expense", "expense_direct_cost"])]
+    if _acc_types(o):
+        dom = [("account_id.account_type", "in", ["expense", "expense_depreciation"])]
     elif "user_type_id" in o.fields("account.account"):
         dom = [("account_id.user_type_id.type", "=", "other"), ("account_id.internal_group", "=", "expense")]
     else:
         return out, wm, False
     if "parent_state" in fields:
         dom.append(("parent_state", "=", "posted"))
-    dom.append(("write_date", ">", _since(mp)))
-    f = o.pick(model, ["date", "move_name", "account_id", "name", "debit", "credit", "write_date"])
+    f = o.pick(model, ["date", "move_name", "account_id", "name", "debit", "credit"])
     try:
-        for rows in o.read_all(model, dom, f, order="write_date"):
+        for rows in o.read_all(model, dom, f):
             for r in rows:
                 out.append({"uid": f"aml-{r['id']}", "date": r.get("date"), "doc_no": r.get("move_name") or "",
                             "category": m2o(r.get("account_id")), "description": r.get("name") or "",
                             "amount": (r.get("debit") or 0) - (r.get("credit") or 0)})
-            wm = _wm(rows, wm)
-    except xmlrpc.client.Fault:
-        pass
-    return out, wm, False
+    except (xmlrpc.client.Fault, RuntimeError):
+        return [], wm, False
+    return out, _stamp(), True
 
 
 def pull_production(o, mp):
@@ -290,8 +527,9 @@ def sync_project(db, project, full=False):
             mp.last_rows, mp.last_run, mp.last_error = n, now(), ""
             total += n
             if n:
-                log(db, project.id, mp.dataset, n, True, "Odoo")
+                log(db, project.id, mp.dataset, n, True, f"Odoo ({o.mode})")
         except Exception as e:  # keep going with other datasets
+            db.rollback()
             mp.last_error = str(e)[:1000]
             mp.last_run = now()
             errors.append(f"{mp.dataset}: {e}")
