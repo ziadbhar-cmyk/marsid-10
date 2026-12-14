@@ -342,7 +342,22 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
 def users_page(request: Request, msg: str = "", db=Depends(get_db), u=Depends(user)):
     choices = [(x["id"], x.get("name", "")) for x in R.load_groups(db)] + \
               [(f"p{x.id}", x.name) for x in db.query(Project).order_by(Project.id).all()]
-    return render(request, "users.html", _db=db, users=load_users(db), choices=choices, names=dict(choices), msg=msg)
+    # the login just created or changed, shown once so the owner can send it (the password is never stored in clear)
+    share = request.session.pop("share", None)
+    if share:
+        site = str(request.base_url).rstrip("/")
+        share["url"] = site + "/login"
+        share["text"] = (f"السلام عليكم {share['name']}،\nتم فتح حساب لك في مرصد الأعمال للمراجعة"
+                         + (f" ({share['what']})" if share.get("what") else "") + ".\n\n"
+                         f"الرابط: {share['url']}\nاسم الدخول: {share['username']}\nكلمة السر: {share['password']}\n\n"
+                         "يُفضّل تغيير كلمة السر بعد أول دخول عن طريق المدير، ولا ترسلها لأحد.")
+    return render(request, "users.html", _db=db, users=load_users(db), choices=choices, names=dict(choices), msg=msg, share=share)
+
+
+def _scope_names(db, allow):
+    names = {x["id"]: x.get("name", "") for x in R.load_groups(db)}
+    names.update({f"p{x.id}": x.name for x in db.query(Project).all()})
+    return [names.get(a, a) for a in allow]
 
 
 @app.post("/settings/users")
@@ -366,6 +381,8 @@ async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
             users.append({"username": name, "name": (form.get("name") or name).strip(), "pw": pw_hash(pw),
                           "allow": allow, "active": True, "created": str(date.today())})
             msg = f"تمت إضافة {name}."
+            request.session["share"] = {"name": (form.get("name") or name).strip(), "username": name, "password": pw,
+                                        "what": "، ".join(_scope_names(db, allow))}
     elif me and act == "allow":
         allow = form.getlist("allow")
         if allow:
@@ -378,6 +395,8 @@ async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
             msg = "كلمة السر لا تقل عن 6 أحرف."
         else:
             me["pw"] = pw_hash(pw); msg = f"تم تغيير كلمة سر {name}."
+            request.session["share"] = {"name": me.get("name", name), "username": name, "password": pw,
+                                        "what": "، ".join(_scope_names(db, me.get("allow", [])))}
     elif me and act == "toggle":
         me["active"] = not me.get("active", True)
         msg = f"{name}: " + ("مفعّل" if me["active"] else "موقوف")

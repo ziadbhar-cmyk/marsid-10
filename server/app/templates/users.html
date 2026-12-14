@@ -3,6 +3,31 @@
 <div class="top"><div><h1>المستخدمين والصلاحيات</h1>
 <div class="sub">مستخدمين للمراجعة: يشوفوا التقارير ويصدّروها للشركات اللي تحددها فقط، ولا يقدروا يعدلوا أي حاجة ولا يدخلوا للربط والإعدادات.</div></div></div>
 {% if msg %}<div class="alert alert-info py-2">{{ msg }}</div>{% endif %}
+{% if share %}
+<div class="card mb-3" style="border:2px solid var(--brand)"><div class="card-body">
+  <h5><i class="bi bi-send"></i> ابعت بيانات الدخول لـ {{ share.name }}</h5>
+  <div class="small text-muted mb-2">كلمة السر تظهر هنا مرة وحدة بس. لو سكرت الصفحة قبل ما تبعتها، غيّرها من جديد.</div>
+  <textarea id="share-txt" class="form-control mb-2" rows="8" readonly>{{ share.text }}</textarea>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-success" target="_blank" rel="noopener" href="https://wa.me/?text={{ share.text|urlencode }}"><i class="bi bi-whatsapp"></i> واتساب</a>
+    <a class="btn btn-info text-white" target="_blank" rel="noopener" href="https://t.me/share/url?url={{ share.url|urlencode }}&text={{ share.text|urlencode }}"><i class="bi bi-telegram"></i> تيليجرام</a>
+    <a class="btn btn-secondary" href="mailto:?subject={{ 'بيانات الدخول إلى مرصد الأعمال'|urlencode }}&body={{ share.text|urlencode }}"><i class="bi bi-envelope"></i> إيميل</a>
+    <button type="button" class="btn btn-outline-primary" id="share-copy"><i class="bi bi-clipboard"></i> نسخ</button>
+    <button type="button" class="btn btn-outline-primary d-none" id="share-native"><i class="bi bi-share"></i> مشاركة</button>
+  </div>
+</div></div>
+<script>
+(function(){
+  const t=document.getElementById('share-txt').value;
+  document.getElementById('share-copy').onclick=async function(){
+    try{await navigator.clipboard.writeText(t);}catch(e){const a=document.getElementById('share-txt');a.select();document.execCommand('copy');}
+    this.innerHTML='<i class="bi bi-check2"></i> تم النسخ';
+  };
+  if(navigator.share){const b=document.getElementById('share-native');b.classList.remove('d-none');
+    b.onclick=()=>navigator.share({title:'مرصد الأعمال',text:t}).catch(()=>{});}
+})();
+</script>
+{% endif %}
 <div class="row g-3">
 <div class="col-lg-5"><form method="post" class="card"><div class="card-body">
 <h5><i class="bi bi-person-plus"></i> مستخدم جديد</h5>
