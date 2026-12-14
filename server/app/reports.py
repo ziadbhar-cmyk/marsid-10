@@ -12,6 +12,7 @@ Excel builder render all of them:
 kind: text | money | int | pct | date
 """
 import json
+import re
 from collections import OrderedDict, defaultdict
 from datetime import date, timedelta
 
@@ -1481,7 +1482,7 @@ def cash_period(sc, gran=None):
                chart={"type": "bar", "labels": labels, "series": [{"name": "المقبوضات", "values": si}, {"name": "المدفوعات", "values": so}]})
 
 
-GENERIC_METHODS = {"", "الدفع اليدوي", "manual payment", "manual", "يدوي"}
+GENERIC_METHODS = {"", "الدفع اليدوي", "manual payment", "manual", "يدوي", "دفع يدوي"}
 
 
 def _receipt_col(box, extra):
@@ -1491,6 +1492,7 @@ def _receipt_col(box, extra):
     if extra:
         try:
             m = str((json.loads(extra) or {}).get("وسيلة الدفع في أودو", "")).strip()
+            m = re.sub(r"\s*\([^()]*\)\s*$", "", m).strip()
         except ValueError:
             m = ""
     box = box or "بدون حساب"

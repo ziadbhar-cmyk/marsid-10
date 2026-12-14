@@ -18,6 +18,7 @@ What is pulled, and from where:
   production finished manufacturing orders.
 """
 import json
+import re
 import urllib.error
 import urllib.request
 import xmlrpc.client
@@ -44,6 +45,7 @@ class Odoo:
         self.uid = None
         self._fields = {}
         self._models = {}
+        self.lang = None          # the API user's language, so names come as the users see them
 
     # ------------------------------------------------------------ transport
     def _json2(self, model, method, body):
@@ -72,6 +74,7 @@ class Odoo:
                     found = self._json2("res.users", "search", {"domain": [["login", "=", self.username]], "limit": 1})
                     uid = found[0] if found else 0
                 self.uid = uid or -1
+                self.lang = ctx.get("lang")
                 ver = self._version_json()
                 return {"server_version": ver, "transport": "JSON-2"}
         except Exception:
@@ -81,6 +84,10 @@ class Odoo:
         if not self.uid:
             raise PermissionError("فشل تسجيل الدخول: تأكد من اسم المستخدم ومفتاح API واسم قاعدة البيانات")
         self.mode = "xmlrpc"
+        try:
+            self.lang = (self.kw("res.users", "context_get") or {}).get("lang")
+        except Exception:
+            self.lang = None
         version = dict(version)
         version["transport"] = "XML-RPC"
         return version
@@ -95,6 +102,8 @@ class Odoo:
 
     def kw(self, model, method, ids=None, **kw):
         """Call a model method with named arguments; `ids` is the recordset for record methods (read)."""
+        if self.lang and "context" not in kw and method != "context_get":
+            kw["context"] = {"lang": self.lang}
         if self.mode == "json2":
             body = dict(kw)
             if ids is not None:
@@ -429,7 +438,7 @@ def pull_cash(o, mp):
         method = ""
         invoice = ""
         if pay:
-            method = m2o(pay.get("payment_method_line_id"))
+            method = re.sub(r"\s*\([^()]*\)\s*$", "", m2o(pay.get("payment_method_line_id"))).strip()
             ri = (pay.get("reconciled_invoice_ids") or [])[:1]
             invoice = inv_names.get(ri[0], "") if ri else ""
             if pay.get("partner_type") == "customer":
