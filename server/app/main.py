@@ -40,6 +40,73 @@ from .report_export import col_widths, density, fmt as rfmt, svg_chart, to_pdf, 
 app = FastAPI(title=C.APP_NAME, docs_url=None, redoc_url=None)
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)
+# ------------------------------------------------------------------ users who may only look (reviewers)
+import hashlib
+ACL = contextvars.ContextVar("acl", default=None)   # None: the owner; a list: the scopes a reviewer may see
+VIEWER_PATHS = ("/reports/view", "/reports/print", "/reports/export", "/reports/doc", "/reports/statement",
+                "/reports/item", "/reports/voucher", "/reports/options.json", "/reports/columns.json",
+                "/scope", "/search", "/logout")
+OPEN_PATHS = ("/static", "/manifest.webmanifest", "/sw.js", "/login", "/health", "/api/", "/cron/")
+
+
+def pw_hash(pw, salt=None):
+    salt = salt or secrets.token_hex(8)
+    return salt + "$" + hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 200_000).hex()
+
+
+def pw_ok(pw, h):
+    try:
+        salt = h.split("$", 1)[0]
+    except Exception:
+        return False
+    return secrets.compare_digest(pw_hash(pw, salt), h)
+
+
+def load_users(db):
+    try:
+        return json.loads(get_setting(db, "users", "[]") or "[]")
+    except ValueError:
+        return []
+
+
+def save_users(db, users):
+    set_setting(db, "users", json.dumps(users, ensure_ascii=False))
+
+
+async def _access(request, call_next):
+    path = request.url.path
+    if path.startswith(OPEN_PATHS) or request.session.get("role") != "viewer":
+        tok = ACL.set(None)
+        try:
+            return await call_next(request)
+        finally:
+            ACL.reset(tok)
+    # a reviewer: read their permissions afresh, so a change by the owner takes effect at once
+    db = SessionLocal()
+    try:
+        me = next((x for x in load_users(db) if x.get("username") == request.session.get("user")), None)
+    finally:
+        db.close()
+    allow = list((me or {}).get("allow") or [])
+    if not me or not me.get("active", True) or not allow:
+        request.session.clear()
+        return RedirectResponse("/login", status_code=303)
+    if not (path in ("/", "/reports") or path.startswith(VIEWER_PATHS)):
+        return RedirectResponse("/", status_code=303)
+    g = request.query_params.get("g")
+    if g and g not in allow:
+        from urllib.parse import urlencode
+        q = [(k, (allow[0] if k == "g" else v)) for k, v in request.query_params.multi_items()]
+        return RedirectResponse(path + "?" + urlencode(q), status_code=303)
+    tok = ACL.set(allow)
+    try:
+        return await call_next(request)
+    finally:
+        ACL.reset(tok)
+
+
+from starlette.middleware.base import BaseHTTPMiddleware
+app.add_middleware(BaseHTTPMiddleware, dispatch=_access)
 app.add_middleware(SessionMiddleware, secret_key=C.SECRET_KEY, max_age=60 * 60 * 24 * 30,
                    https_only=False, same_site="lax")
 app.mount("/static", StaticFiles(directory=C.BASE_DIR / "static"), name="static")
@@ -125,10 +192,30 @@ def user(request: Request):
     return request.session["user"]
 
 
+def allowed_pids(db, allow=None):
+    """The units a reviewer may see (None: all)."""
+    allow = ACL.get() if allow is None else allow
+    if allow is None:
+        return None
+    pids = set()
+    for a in allow:
+        if a.startswith("p") and a[1:].isdigit():
+            pids.add(int(a[1:]))
+        else:
+            grp = R.get_group(db, a)
+            pids.update(int(x) for x in (grp or {}).get("projects", []))
+    return pids
+
+
 def _nav_scope(request, db):
     """The company the person is looking at: chosen in the side menu, remembered in a cookie."""
     groups = R.load_groups(db)
+    allow = ACL.get()
+    if allow is not None:
+        groups = [x for x in groups if x["id"] in allow]
     g = request.query_params.get("g") or request.cookies.get("scope") or ""
+    if allow is not None and g not in allow:
+        g = allow[0]
     names = {x["id"]: x.get("name", "") for x in groups}
     if g.startswith("p") and g[1:].isdigit():
         p = db.get(Project, int(g[1:]))
@@ -144,8 +231,12 @@ def _nav_scope(request, db):
 
 def render(request, name, **ctx):
     db = ctx.pop("_db", None)
+    allow = ACL.get()
+    ctx["is_admin"] = allow is None
     if db is not None and "nav_projects" not in ctx:
         ctx["nav_projects"] = db.query(Project).order_by(Project.id).all()
+    if db is not None and allow is not None:
+        ctx["nav_projects"] = [x for x in ctx["nav_projects"] if f"p{x.id}" in allow]
     if db is not None:
         ctx["cur_g"], ctx["cur_g_name"], ctx["nav_groups"] = _nav_scope(request, db)
         # the page's own scope wins, so the menu always matches what is on screen
@@ -229,9 +320,72 @@ def login_page(request: Request, next: str = "/"):
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
     if secrets.compare_digest(username, C.ADMIN_USER) and secrets.compare_digest(password, C.ADMIN_PASSWORD):
+        request.session.clear()
         request.session["user"] = username
+        request.session["role"] = "owner"
         return RedirectResponse(next if next.startswith("/") else "/", status_code=303)
+    db = SessionLocal()
+    try:
+        me = [x for x in load_users(db) if x.get("username") == username.strip() and x.get("active", True)]
+        me = me[0] if me else None
+    finally:
+        db.close()
+    if me and pw_ok(password, me.get("pw", "")):
+        request.session.clear()
+        request.session["user"] = me["username"]
+        request.session["role"] = "viewer"
+        return RedirectResponse("/", status_code=303)
     return render(request, "login.html", next=next, error="اسم المستخدم أو كلمة المرور غير صحيحة")
+
+
+@app.get("/settings/users", response_class=HTMLResponse)
+def users_page(request: Request, msg: str = "", db=Depends(get_db), u=Depends(user)):
+    choices = [(x["id"], x.get("name", "")) for x in R.load_groups(db)] + \
+              [(f"p{x.id}", x.name) for x in db.query(Project).order_by(Project.id).all()]
+    return render(request, "users.html", _db=db, users=load_users(db), choices=choices, names=dict(choices), msg=msg)
+
+
+@app.post("/settings/users")
+async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
+    form = await request.form()
+    act = form.get("act", "")
+    users = load_users(db)
+    name = (form.get("username") or "").strip()
+    me = next((x for x in users if x["username"] == name), None)
+    msg = ""
+    if act == "add":
+        pw = form.get("password") or ""
+        allow = form.getlist("allow")
+        if not name or len(pw) < 6:
+            msg = "اكتب اسم مستخدم وكلمة سر لا تقل عن 6 أحرف."
+        elif me or name == C.ADMIN_USER:
+            msg = "اسم المستخدم هذا مستعمل."
+        elif not allow:
+            msg = "اختار شركة وحدة على الأقل."
+        else:
+            users.append({"username": name, "name": (form.get("name") or name).strip(), "pw": pw_hash(pw),
+                          "allow": allow, "active": True, "created": str(date.today())})
+            msg = f"تمت إضافة {name}."
+    elif me and act == "allow":
+        allow = form.getlist("allow")
+        if allow:
+            me["allow"] = allow; msg = f"تم تحديث صلاحيات {name}."
+        else:
+            msg = "اختار شركة وحدة على الأقل."
+    elif me and act == "password":
+        pw = form.get("password") or ""
+        if len(pw) < 6:
+            msg = "كلمة السر لا تقل عن 6 أحرف."
+        else:
+            me["pw"] = pw_hash(pw); msg = f"تم تغيير كلمة سر {name}."
+    elif me and act == "toggle":
+        me["active"] = not me.get("active", True)
+        msg = f"{name}: " + ("مفعّل" if me["active"] else "موقوف")
+    elif me and act == "delete":
+        users = [x for x in users if x["username"] != name]; msg = f"تم حذف {name}."
+    save_users(db, users)
+    from urllib.parse import quote as _q
+    return RedirectResponse("/settings/users?msg=" + _q(msg), status_code=303)
 
 
 @app.get("/logout")
@@ -313,6 +467,9 @@ def home(request: Request, db=Depends(get_db), u=Depends(user)):
     projects = db.query(Project).order_by(Project.id).all()
     if not projects:
         return RedirectResponse("/projects/new", status_code=303)
+    mine = allowed_pids(db)
+    if mine is not None:
+        projects = [x for x in projects if x.id in mine]
     g, gname, _groups = _nav_scope(request, db)
     ck = ("home", g, ING.DATA_VERSION["v"], str(today()))
     hit = CACHE.get(ck)
@@ -1076,6 +1233,9 @@ def _scope(db, g, start, end, gran, doc="", f=None):
 
 
 def _scope0(db, g, start, end, gran):
+    allow = ACL.get()
+    if allow is not None and g not in allow:
+        g = allow[0]
     if g and str(g).startswith("p"):
         grp = _project_group(db, g)
     else:
@@ -1097,6 +1257,8 @@ def _qs(sc, gran=True):
 def reports_home(request: Request, g: str = "", start: str = "", end: str = "", gran: str = "month",
                  db=Depends(get_db), u=Depends(user)):
     groups = R.load_groups(db)
+    if ACL.get() is not None:
+        groups = [x for x in groups if x["id"] in ACL.get()]
     g = g or request.cookies.get("scope", "")
     sc = _scope(db, g, start, end, gran)
     if not sc:

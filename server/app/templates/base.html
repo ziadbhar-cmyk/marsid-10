@@ -50,12 +50,13 @@
   <div class="dropdown">
     <button class="nb-user" data-bs-toggle="dropdown" aria-label="الحساب والإعدادات" aria-expanded="false"><i class="bi bi-person-fill"></i></button>
     <div class="dropdown-menu dropdown-menu-start">
-      <h6 class="dropdown-header">المشاريع والربط</h6>
+      {% if is_admin %}<h6 class="dropdown-header">المشاريع والربط</h6>
       {% for np in nav_projects or [] %}<a class="dropdown-item" href="/projects/{{ np.id }}"><span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>{% endfor %}
       <a class="dropdown-item" href="/projects/new"><i class="bi bi-plus-circle"></i> مشروع جديد</a>
-      <div class="dropdown-divider"></div>
+      <div class="dropdown-divider"></div>{% endif %}
       <a class="dropdown-item" href="/reports?g={{ ng }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
-      <a class="dropdown-item" href="/settings"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+      {% if is_admin %}<a class="dropdown-item" href="/settings"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+      <a class="dropdown-item" href="/settings/users"><i class="bi bi-people"></i> المستخدمين والصلاحيات</a>{% endif %}
       <a class="dropdown-item" href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
     </div>
   </div>
@@ -66,11 +67,12 @@
   <div class="dr-head"><i class="bi bi-grid-3x3-gap-fill"></i> {{ APP_NAME }}</div>
   <a href="/" class="{{ 'active' if path == '/' }}"><i class="bi bi-house"></i> الرئيسية</a>
   {% for k, v in SECTIONS.items() %}<a href="/reports/view?g={{ ng }}&section={{ k }}" class="{{ 'active' if cur_sec == k }}"><i class="bi {{ v.icon }}" style="color:{{ SECTION_COLOR[k] }}"></i> {{ v.title }}</a>{% endfor %}
-  <div class="sec">المشاريع والربط</div>
-  {% for np in nav_projects or [] %}<a href="/projects/{{ np.id }}" class="{{ 'active' if path.startswith('/projects/' ~ np.id) }}"><span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>{% endfor %}
+  {% if is_admin %}<div class="sec">المشاريع والربط</div>
+  {% for np in nav_projects or [] %}<a href="/projects/{{ np.id }}" class="{{ 'active' if path.startswith('/projects/' ~ np.id) }}"><span class="dot" style="background:{{ np.color }}"></span> {{ np.name }}</a>{% endfor %}{% endif %}
   <div class="sec">النظام</div>
   <a href="/reports?g={{ ng }}"><i class="bi bi-file-earmark-bar-graph"></i> كل التقارير والتصدير</a>
-  <a href="/settings" class="{{ 'active' if path == '/settings' }}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+  {% if is_admin %}<a href="/settings" class="{{ 'active' if path == '/settings' }}"><i class="bi bi-gear"></i> الإعدادات والتنبيهات</a>
+  <a href="/settings/users" class="{{ 'active' if path == '/settings/users' }}"><i class="bi bi-people"></i> المستخدمين والصلاحيات</a>{% endif %}
   <a href="/logout"><i class="bi bi-box-arrow-left"></i> خروج</a>
 </aside>
 <div class="side-shade" onclick="document.body.classList.remove('menu-open')"></div>

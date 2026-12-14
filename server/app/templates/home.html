@@ -9,8 +9,9 @@
   <a class="app" href="/reports/view?g={{ g }}&section={{ k }}"><span class="ic" style="background:{{ SECTION_COLOR[k] }}"><i class="bi {{ v.icon }}"></i></span>{{ v.title }}</a>
   {% endfor %}
   <a class="app" href="/reports?g={{ g }}"><span class="ic" style="background:#0E7C66"><i class="bi bi-file-earmark-bar-graph"></i></span>كل التقارير</a>
-  <a class="app" href="{{ ('/projects/' ~ (nav_projects[0].id)) if nav_projects else '/projects/new' }}"><span class="ic" style="background:#3D6CB9"><i class="bi bi-hdd-network"></i></span>الربط والبيانات</a>
+{% if is_admin %}  <a class="app" href="{{ ('/projects/' ~ (nav_projects[0].id)) if nav_projects else '/projects/new' }}"><span class="ic" style="background:#3D6CB9"><i class="bi bi-hdd-network"></i></span>الربط والبيانات</a>
   <a class="app" href="/settings"><span class="ic" style="background:#5B6472"><i class="bi bi-sliders"></i></span>الإعدادات</a>
+  <a class="app" href="/settings/users"><span class="ic" style="background:#8A6D3B"><i class="bi bi-people"></i></span>المستخدمين</a>{% endif %}
 </nav>
 
 {% if d %}
@@ -72,11 +73,11 @@
 <div class="table-responsive"><table class="tbl" style="min-width:760px">
 <tr><th>المشروع</th><th class="num">اليوم</th><th class="num">الشهر</th><th>مقارنة بالشهر الماضي</th><th class="num">ديون العملاء</th><th>آخر مزامنة</th><th>الحالة</th></tr>
 {% for r in ov.rows %}{% set p = r.p %}{% set k = r.k %}
-<tr><td><a href="/projects/{{ p.id }}" class="fw-bold"><span class="dot" style="background:{{ p.color }}"></span> {{ p.name }}</a></td>
+<tr><td><a href="{{ ('/projects/' ~ p.id) if is_admin else ('/reports/view?g=p' ~ p.id ~ '&section=sales') }}" class="fw-bold"><span class="dot" style="background:{{ p.color }}"></span> {{ p.name }}</a></td>
 <td class="num fw-bold">{{ k.sales_today|money }}</td><td class="num">{{ k.sales_mtd|money }}</td>
 <td class="num">{% if k.growth_vs_pm is none %}—{% elif k.growth_vs_pm >= 0 %}<span class="up">▲ {{ '%.1f'|format(k.growth_vs_pm) }}%</span>{% else %}<span class="down">▼ {{ '%.1f'|format(-k.growth_vs_pm) }}%</span>{% endif %}</td>
 <td class="num">{{ k.receivables|money }}</td><td class="small">{{ p.last_sync_at|ago }}</td>
-<td>{% if not p.connector %}<a href="/projects/{{ p.id }}/connect" class="badge badge-warn">أكمل الربط</a>
+<td>{% if not p.connector and is_admin %}<a href="/projects/{{ p.id }}/connect" class="badge badge-warn">أكمل الربط</a>
 {% elif p.status=='error' %}<span class="badge badge-err">خطأ</span>
 {% elif p.connector=='agent' and not agent_online(p) %}<span class="badge badge-warn">الوكيل غير متصل</span>
 {% elif p.last_sync_at %}<span class="badge badge-soft">يعمل</span>{% else %}<span class="badge badge-gray">بانتظار البيانات</span>{% endif %}</td></tr>

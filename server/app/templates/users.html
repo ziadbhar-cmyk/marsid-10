@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>المستخدمين والصلاحيات</h1>
+<div class="sub">مستخدمين للمراجعة: يشوفوا التقارير ويصدّروها للشركات اللي تحددها فقط، ولا يقدروا يعدلوا أي حاجة ولا يدخلوا للربط والإعدادات.</div></div></div>
+{% if msg %}<div class="alert alert-info py-2">{{ msg }}</div>{% endif %}
+<div class="row g-3">
+<div class="col-lg-5"><form method="post" class="card"><div class="card-body">
+<h5><i class="bi bi-person-plus"></i> مستخدم جديد</h5>
+<input type="hidden" name="act" value="add">
+<label class="form-label small">الاسم (يظهر لك فقط)</label><input name="name" class="form-control mb-2" placeholder="مثلاً: محمد المراجع">
+<label class="form-label small">اسم الدخول</label><input name="username" class="form-control mb-2" required autocomplete="off" dir="ltr">
+<label class="form-label small">كلمة السر (6 أحرف على الأقل)</label><input name="password" type="password" class="form-control mb-2" required minlength="6" autocomplete="new-password" dir="ltr">
+<div class="form-label small mt-2">الشركات اللي يشوفها</div>
+{% for k, n in choices %}<label class="d-block"><input type="checkbox" name="allow" value="{{ k }}"> {{ n }}{% if not k.startswith('p') %} <span class="text-muted small">(مجموعة)</span>{% endif %}</label>{% endfor %}
+<button class="btn btn-primary mt-3">إضافة</button>
+</div></form></div>
+<div class="col-lg-7"><div class="card"><div class="card-body">
+<h5><i class="bi bi-people"></i> المستخدمين</h5>
+{% if not users %}<div class="text-muted">ما فيش مستخدمين للمراجعة بعد.</div>{% endif %}
+{% for x in users %}
+<div class="border rounded p-2 mb-3">
+  <div class="d-flex justify-content-between align-items-center">
+    <div><b>{{ x.name }}</b> <span class="mono text-muted" dir="ltr">{{ x.username }}</span>
+      {% if x.active %}<span class="badge text-bg-success">مفعّل</span>{% else %}<span class="badge text-bg-secondary">موقوف</span>{% endif %}</div>
+    <div class="d-flex gap-1">
+      <form method="post"><input type="hidden" name="act" value="toggle"><input type="hidden" name="username" value="{{ x.username }}"><button class="btn btn-sm btn-outline-secondary">{{ 'إيقاف' if x.active else 'تفعيل' }}</button></form>
+      <form method="post" onsubmit="return confirm('حذف {{ x.username }}؟')"><input type="hidden" name="act" value="delete"><input type="hidden" name="username" value="{{ x.username }}"><button class="btn btn-sm btn-outline-danger">حذف</button></form>
+    </div>
+  </div>
+  <form method="post" class="mt-2"><input type="hidden" name="act" value="allow"><input type="hidden" name="username" value="{{ x.username }}">
+    <div class="small text-muted">يشوف:</div>
+    {% for k, n in choices %}<label class="me-3"><input type="checkbox" name="allow" value="{{ k }}" {{ 'checked' if k in x.allow }}> {{ n }}</label>{% endfor %}
+    <button class="btn btn-sm btn-outline-primary">حفظ الصلاحيات</button></form>
+  <form method="post" class="mt-2 d-flex gap-2"><input type="hidden" name="act" value="password"><input type="hidden" name="username" value="{{ x.username }}">
+    <input name="password" type="password" minlength="6" class="form-control form-control-sm" placeholder="كلمة سر جديدة" autocomplete="new-password" dir="ltr" style="max-width:220px">
+    <button class="btn btn-sm btn-outline-secondary">تغيير كلمة السر</button></form>
+</div>
+{% endfor %}
+</div></div></div>
+</div>
+{% endblock %}
