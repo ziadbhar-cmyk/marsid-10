@@ -33,6 +33,22 @@
   <div class="col-6 col-lg"><a class="kcard dark" href="/reports/view?g={{ g }}&report=stock_units"><div class="l">قيمة المخزون بالتكلفة</div><div class="v">{{ d.stock|money }}</div>
     <div class="s">{% for u, v in d.stock_units %}{{ u.split('—')[-1].strip() }} {% if v|abs >= 1000000 %}{{ (v / 1000000)|round(2) }} م{% else %}{{ fmt_money(v) }}{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div></a></div>
 </div>
+<div class="card mb-3"><div class="card-body">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><h5 class="m-0">آخر فواتير الشراء — كم بعنا منها؟</h5>
+  <a href="/reports/view?g={{ g }}&report=purchases_invoices" class="small">كل الفواتير ←</a></div>
+  <div class="table-responsive mt-2"><table class="tbl" style="min-width:720px">
+  <tr><th>الفاتورة</th><th>التاريخ</th><th>المورد</th><th class="num">بالعملة</th><th class="num">بالدينار مع المصاريف</th><th style="width:230px">نسبة البيع</th><th></th></tr>
+  {% for inv in d.invoices %}
+  <tr><td><a href="/reports/doc?g={{ g }}&doc={{ inv.doc|urlencode }}&ds=purchases" class="fw-bold">{{ inv.doc }}</a></td>
+  <td class="num">{{ inv.date[8:10] }}/{{ inv.date[5:7] }}/{{ inv.date[0:4] }}</td>
+  <td><a href="/reports/statement?g={{ g }}&party={{ inv.party|urlencode }}">{{ inv.party }}</a></td>
+  <td class="num">{{ inv.fx|money }} {{ inv.cur or 'دينار' }}</td><td class="num">{{ inv.lyd|money }}</td>
+  {% set p = (inv.sold * 100)|round|int %}
+  <td><div class="d-flex align-items-center gap-2"><div class="pbar {{ 'low' if p < 25 else 'full' if p >= 80 else '' }}"><span style="width:{{ [p, 100]|min }}%"></span></div><span class="num small" style="width:40px">{{ p }}%</span></div></td>
+  <td><a class="btn btn-sm btn-outline-secondary py-0" href="/reports/view?g={{ g }}&report=invoice_track&doc={{ inv.doc|urlencode }}">التتبع</a></td></tr>
+  {% else %}<tr><td colspan="7" class="empty">ما فيش فواتير شراء في الشركة المختارة</td></tr>{% endfor %}
+  </table></div>
+</div></div>
 <div class="row g-3 mb-3">
   <div class="col-lg-8"><div class="card h-100"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><h5 class="m-0">المبيعات والربح — آخر 6 شهور</h5>
@@ -50,22 +66,6 @@
   </div></div></div>
 </div>
 
-<div class="card mb-3"><div class="card-body">
-  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><h5 class="m-0">آخر فواتير الشراء — كم بعنا منها؟</h5>
-  <a href="/reports/view?g={{ g }}&report=purchases_invoices" class="small">كل الفواتير ←</a></div>
-  <div class="table-responsive mt-2"><table class="tbl" style="min-width:720px">
-  <tr><th>الفاتورة</th><th>التاريخ</th><th>المورد</th><th class="num">بالعملة</th><th class="num">بالدينار مع المصاريف</th><th style="width:230px">نسبة البيع</th><th></th></tr>
-  {% for inv in d.invoices %}
-  <tr><td><a href="/reports/doc?g={{ g }}&doc={{ inv.doc|urlencode }}&ds=purchases" class="fw-bold">{{ inv.doc }}</a></td>
-  <td class="num">{{ inv.date[8:10] }}/{{ inv.date[5:7] }}/{{ inv.date[0:4] }}</td>
-  <td><a href="/reports/statement?g={{ g }}&party={{ inv.party|urlencode }}">{{ inv.party }}</a></td>
-  <td class="num">{{ inv.fx|money }} {{ inv.cur or 'دينار' }}</td><td class="num">{{ inv.lyd|money }}</td>
-  {% set p = (inv.sold * 100)|round|int %}
-  <td><div class="d-flex align-items-center gap-2"><div class="pbar {{ 'low' if p < 25 else 'full' if p >= 80 else '' }}"><span style="width:{{ [p, 100]|min }}%"></span></div><span class="num small" style="width:40px">{{ p }}%</span></div></td>
-  <td><a class="btn btn-sm btn-outline-secondary py-0" href="/reports/view?g={{ g }}&report=invoice_track&doc={{ inv.doc|urlencode }}">التتبع</a></td></tr>
-  {% else %}<tr><td colspan="7" class="empty">ما فيش فواتير شراء في الشركة المختارة</td></tr>{% endfor %}
-  </table></div>
-</div></div>
 {% endif %}
 
 <div class="card"><div class="card-body"><h5>حالة الربط لكل نشاط</h5>

@@ -59,10 +59,6 @@
 {% endif %}
 
 <div class="row g-3 mb-3">
- <div class="col-xl-8"><div class="card h-100"><div class="card-body"><h5>الحركة اليومية</h5><canvas id="ch" height="110"></canvas></div></div></div>
- <div class="col-xl-4"><div class="card h-100"><div class="card-body"><h5>المبيعات حسب الفرع</h5><canvas id="br" height="220"></canvas></div></div></div>
-</div>
-<div class="row g-3 mb-3">
  <div class="col-lg-4">{{ toplist('أعلى العملاء', d.top_customers, 'bi-people') }}</div>
  <div class="col-lg-4">{{ toplist('الأصناف الأكثر مبيعاً', d.top_items, 'bi-box-seam') }}</div>
  <div class="col-lg-4">{{ toplist('المبيعات حسب القناة', d.by_channel, 'bi-shop') }}</div>
@@ -77,6 +73,10 @@
  <div class="col-lg-4"><div class="card h-100"><div class="card-body"><h5><i class="bi bi-exclamation-triangle"></i> أصناف قاربت على النفاد</h5>
  {% if d.low_stock %}<table class="tbl">{% for r in d.low_stock %}<tr><td>{{ r.item }}</td><td class="small text-muted">{{ r.wh }}</td><td class="num {% if r.qty<=0 %}down{% endif %}">{{ r.qty|money }}</td></tr>{% endfor %}</table>
  {% else %}<div class="text-muted small">لا يوجد</div>{% endif %}</div></div></div>{% endif %}
+</div>
+<div class="row g-3 mb-3">
+ <div class="col-xl-8"><div class="card h-100"><div class="card-body"><h5>الحركة اليومية</h5><canvas id="ch" height="110"></canvas></div></div></div>
+ <div class="col-xl-4"><div class="card h-100"><div class="card-body"><h5>المبيعات حسب الفرع</h5><canvas id="br" height="220"></canvas></div></div></div>
 </div>
 
 <div class="row g-3">

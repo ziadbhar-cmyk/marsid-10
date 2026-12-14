@@ -215,6 +215,7 @@ def _startup():
         sch.add_job(tick, "interval", minutes=C.SYNC_MINUTES, id="tick", max_instances=1, coalesce=True)
         sch.add_job(daily_report_if_due, "interval", minutes=10, id="report", max_instances=1)
         sch.add_job(sync_health, "interval", minutes=10, id="health", max_instances=1)
+        sch.add_job(warm_pages, "interval", minutes=1, id="warm", max_instances=1, coalesce=True)
         sch.start()
 
 
@@ -323,9 +324,55 @@ def home(request: Request, db=Depends(get_db), u=Depends(user)):
         if dash:
             CACHE.put(ck, json.dumps(dash, default=str, ensure_ascii=False), "application/json")
             dash = json.loads(json.dumps(dash, default=str))
-    ov = overview(db, projects)
+    ov = _overview(db, projects)
     return render(request, "home.html", _db=db, ov=ov, dash=dash, g=g, gname=gname,
                   now=datetime.now(ZoneInfo(C.TIMEZONE)) if hasattr(C, "TIMEZONE") else datetime.now())
+
+
+def _overview(db, projects):
+    """All units' KPIs for the home page, computed once per data change (rows keep the unit's id, not the ORM object)."""
+    key = ("overview", tuple(p.id for p in projects), ING.DATA_VERSION["v"], str(today()))
+
+    def build():
+        ov = overview(db, projects)
+        return {**ov, "rows": [{"pid": r["p"].id, "k": r["k"]} for r in ov["rows"]]}
+    ov = CACHE.memo(key, build)
+    by_id = {p.id: p for p in projects}
+    return {**ov, "rows": [{"p": by_id[r["pid"]], "k": r["k"]} for r in ov["rows"] if r["pid"] in by_id]}
+
+
+def warm_pages():
+    """After new data arrives, build the home page of every company and every unit's dashboard in the
+    background, so the first visit after a sync opens as fast as the next ones."""
+    v = ING.DATA_VERSION["v"]
+    if WARM.get("v") == v:
+        return
+    db = SessionLocal()
+    try:
+        projects = db.query(Project).order_by(Project.id).all()
+        if not projects:
+            return
+        _overview(db, projects)
+        ids = [grp["id"] for grp in (R.load_groups(db) or [])] + [f"p{p.id}" for p in projects]
+        for g in ids:
+            ck = ("home", g, v, str(today()))
+            if not CACHE.get(ck):
+                sc = _scope(db, g, "", "", "month")
+                dash = R.dashboard(sc) if sc else None
+                if dash:
+                    CACHE.put(ck, json.dumps(dash, default=str, ensure_ascii=False), "application/json")
+        for p in projects:
+            if p.connector:
+                CACHE.memo(("projdash", p.id, "", "", v, str(today())), lambda p=p: project_dashboard(db, p.id, None, None))
+        WARM["v"] = v
+    except Exception:
+        import traceback
+        traceback.print_exc()
+    finally:
+        db.close()
+
+
+WARM = {}
 
 
 @app.get("/scope")
@@ -838,7 +885,8 @@ def dashboard(pid: int, request: Request, start: str = "", end: str = "", db=Dep
     p = project_or_404(db, pid)
     if not p.connector:
         return RedirectResponse(f"/projects/{pid}/connect", status_code=303)
-    d = project_dashboard(db, pid, _d(start), _d(end))
+    d = CACHE.memo(("projdash", pid, start, end, ING.DATA_VERSION["v"], str(today())),
+                   lambda: project_dashboard(db, pid, _d(start), _d(end)))
     logs = db.query(SyncLog).filter(SyncLog.project_id == pid).order_by(SyncLog.id.desc()).limit(10).all()
     return render(request, "dashboard.html", _db=db, p=p, d=d, logs=logs,
                   welcome=request.query_params.get("welcome"), imported=request.query_params.get("imported"))

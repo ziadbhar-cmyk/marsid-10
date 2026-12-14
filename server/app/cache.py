@@ -86,3 +86,22 @@ def run_job(sig, key, fn):
             JOBS[sig] = {"state": "error", "t": time.time(), "err": str(e)[:300]}
 
     threading.Thread(target=work, daemon=True).start()
+
+
+# ------------------------------------------------------------------ python objects (dashboards)
+_memo = OrderedDict()
+MEMO_MAX = 300
+
+
+def memo(key, fn):
+    """Return fn() computed once per key (keys carry the data version and the day)."""
+    with _lock:
+        if key in _memo:
+            _memo.move_to_end(key)
+            return _memo[key]
+    v = fn()
+    with _lock:
+        _memo[key] = v
+        while len(_memo) > MEMO_MAX:
+            _memo.popitem(last=False)
+    return v
