@@ -1481,6 +1481,68 @@ def cash_period(sc, gran=None):
                chart={"type": "bar", "labels": labels, "series": [{"name": "المقبوضات", "values": si}, {"name": "المدفوعات", "values": so}]})
 
 
+GENERIC_METHODS = {"", "الدفع اليدوي", "manual payment", "manual", "يدوي"}
+
+
+def _receipt_col(box, extra):
+    """The account the money actually went into, with the bank's own channel when the system names one
+    (e.g. مصرف الصحاري — LYPAY)."""
+    m = ""
+    if extra:
+        try:
+            m = str((json.loads(extra) or {}).get("وسيلة الدفع في أودو", "")).strip()
+        except ValueError:
+            m = ""
+    box = box or "بدون حساب"
+    return f"{box} — {m}" if m.lower() not in GENERIC_METHODS else box
+
+
+def cash_receipts_accounts(sc, gran=None):
+    """Receipts of each day (or period) by the actual box or bank account the money went into,
+    without transfers between our own accounts and opening balances."""
+    gran = gran or sc.gran
+    q = sc.base([Fact.date, Fact.branch, Fact.channel, Fact.extra, Fact.amount], "cash").where(Fact.amount > 0)
+    if sc.exchange:
+        q = q.where(Fact.branch.notin_(sc.exchange))
+    per = defaultdict(lambda: defaultdict(float))
+    cnt = defaultdict(int)
+    acc_tot = defaultdict(float)
+    for d, box, ch, extra, a in sc.rows(q):
+        if not d or ch == "تحويلات داخلية" or (ch or "").startswith("رصيد افتتاحي"):
+            continue
+        c = _receipt_col(box, extra)
+        k = period_key(d, gran)
+        per[k][c] += float(a or 0)
+        cnt[k] += 1
+        acc_tot[c] += float(a or 0)
+    accs = [c for c, _ in sorted(acc_tot.items(), key=lambda kv: -kv[1])]
+    rows, labels = [], []
+    series = {c: [] for c in accs}
+    for k in period_keys(sc.start, sc.end, gran):
+        vals = [per[k].get(c, 0.0) for c in accs]
+        t = sum(vals)
+        if gran == "day" and not t:
+            continue
+        rows.append([period_label(k, gran), cnt[k]] + [v or None for v in vals] + [t])
+        labels.append(period_label(k, gran))
+        for c, v in zip(accs, vals):
+            series[c].append(v)
+    grand = sum(acc_tot.values())
+    total = ["المجموع", sum(cnt.values())] + [acc_tot[c] for c in accs] + [grand]
+    share = ["النسبة", None] + [pct(acc_tot[c], grand) for c in accs] + [1.0 if grand else None]
+    title = {"day": "المقبوضات اليومية حسب الخزينة والمصرف", "week": "المقبوضات الأسبوعية حسب الخزينة والمصرف",
+             "month": "المقبوضات الشهرية حسب الخزينة والمصرف", "quarter": "المقبوضات ربع السنوية حسب الخزينة والمصرف",
+             "year": "المقبوضات السنوية حسب الخزينة والمصرف"}[gran]
+    r = rep("cash_receipts_accounts", title,
+            [col("الفترة", "text"), col("الحركات", "int")] + [col(c) for c in accs] + [col("مجموع المقبوضات")],
+            rows + ([share] if rows else []), sc, total,
+            styles=[""] * len(rows) + ["pct"],
+            notes=["كل عمود حساب فعلي دخلت فيه الفلوس: الخزينة أو المصرف، ومع المصرف وسيلة القبض لو المنظومة تسميها (مثل LYPAY / ONEPAY).",
+                   "بدون التحويلات بين خزائنكم ومصارفكم والأرصدة الافتتاحية" + ("، وبدون خزائن شركة الصرافة" if sc.exchange else "") + "."],
+            chart={"type": "bar", "labels": labels, "series": [{"name": c, "values": series[c]} for c in accs[:8]]})
+    return r
+
+
 def employees(sc):
     rows = [[i, n, v] for i, (n, v) in enumerate(bal_list(sc, "e"), 1)]
     return rep("employees", "سلف الموظفين", [col("#", "int"), col("الموظف", "text"), col("الرصيد")], rows, sc,
@@ -2175,6 +2237,7 @@ MODULES = OrderedDict([
         ("transfers", "التحويلات بين الخزائن", lambda sc: transfers(sc)),
         ("cash_accounts", "أرصدة وحركة الخزائن", lambda sc: cash_accounts(sc)),
         ("cash_period", "المقبوضات والمدفوعات", lambda sc: cash_period(sc)),
+        ("cash_receipts_accounts", "المقبوضات حسب الخزينة والمصرف", lambda sc: cash_receipts_accounts(sc)),
         ("cash_payment", "المقبوضات والمدفوعات حسب طريقة الدفع", lambda sc: cash_payment(sc)),
         ("employees", "سلف الموظفين", lambda sc: employees(sc)),
     ]}),
@@ -2609,7 +2672,7 @@ SECTION_MENU = {
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
     "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
-    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("المصاريف", "expenses")],
+    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("القبض حسب الحساب", "cash_receipts_accounts"), ("المصاريف", "expenses")],
     "fin": [("الدخل", "income"), ("التدفق النقدي", "cashflow"), ("المركز المالي", "balance")],
     "controls": [("المطابقة", "recon_balances"), ("الملخص", "controls"), ("تحت التكلفة", "control_below_cost"), ("مخزون سالب", "control_negative")],
 }
@@ -2644,11 +2707,12 @@ def section_of(path, qp):
 ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
 # reports that need a time breakdown (day / week / month)
-NEEDS_GRAN = {"sales_payment", "cash_payment", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
+NEEDS_GRAN = {"sales_payment", "cash_payment", "cash_receipts_accounts", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
 PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
     "sales_branches": "كل فرع: الفواتير، الصافي، الربح، النصيب",
+    "cash_receipts_accounts": "كل يوم: كم دخل في كل خزينة وكل مصرف (ووسيلة القبض: LYPAY، ONEPAY…)",
     "sales_status": "أودو: عروض الأسعار، المؤكد بانتظار الفوترة، المفوتر المدفوع وغير المدفوع، المرتجع والملغي — مع البائع",
     "sales_payment": "كل يوم: نقدي، مصرف، صك، آجل", "cash_payment": "القبض والصرف: نقدي، مصرف، صك",
     "sales_qty": "كم قطعة تباعت من كل صنف، ومن أي وحدة — كميات بس",
