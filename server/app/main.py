@@ -863,7 +863,11 @@ def _marsad_recon(db, pid, start, end):
         out.append(("المخزون (كمية)", b or "", float(qt or 0)))
         out.append(("المخزون (قيمة)", b or "", float(v or 0)))
     so = defaultdict(lambda: [0, 0.0])
-    for st, a in db.execute(q([Fact.channel, Fact.amount], "orders")).all():
+    lone = [0, 0.0]
+    for st, a, uid in db.execute(q([Fact.channel, Fact.amount, Fact.uid], "orders")).all():
+        if not str(uid or "").startswith("so-"):     # an invoice made without a sale order: listed on its own
+            lone[0] += 1; lone[1] += float(a or 0)
+            continue
         so["الكل"][0] += 1; so["الكل"][1] += float(a or 0)
         if (st or "").startswith("ملغي"):
             so["ملغي"][0] += 1; so["ملغي"][1] += float(a or 0)
@@ -871,6 +875,9 @@ def _marsad_recon(db, pid, start, end):
             so["عرض سعر"][0] += 1; so["عرض سعر"][1] += float(a or 0)
     for k, (n, v) in so.items():
         out += [("أوامر البيع", f"{k} — العدد", n), ("أوامر البيع", f"{k} — القيمة", v)]
+    if lone[0]:
+        out += [("أوامر البيع", "فواتير بدون أمر بيع — العدد (للمعلومة)", lone[0]),
+                ("أوامر البيع", "فواتير بدون أمر بيع — القيمة (للمعلومة)", lone[1])]
     pv = db.execute(q([func.sum(Fact.amount)], "purchases")).scalar()
     out.append(("المشتريات", "أوامر شراء مؤكدة", float(pv or 0)))
     return out
