@@ -864,8 +864,8 @@ def _marsad_recon(db, pid, start, end):
         out.append(("المخزون (قيمة)", b or "", float(v or 0)))
     so = defaultdict(lambda: [0, 0.0])
     lone = [0, 0.0]
-    for st, a, uid in db.execute(q([Fact.channel, Fact.amount, Fact.uid], "orders")).all():
-        if not str(uid or "").startswith("so-"):     # an invoice made without a sale order: listed on its own
+    for st, a, what in db.execute(q([Fact.channel, Fact.amount, Fact.item], "orders")).all():
+        if what == "فاتورة بدون أمر بيع":            # an invoice made without a sale order: listed on its own
             lone[0] += 1; lone[1] += float(a or 0)
             continue
         so["الكل"][0] += 1; so["الكل"][1] += float(a or 0)
