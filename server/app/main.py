@@ -1,4 +1,5 @@
 import csv
+from collections import defaultdict
 import io
 import contextvars
 import json
@@ -826,6 +827,91 @@ def _smart_read(db, p):
         if need:
             known[key] = (t.get("label", key), need)
     return SM.read_system(tables, known, (p.info or {}).get("driver", "sqlserver")) if tables else None
+
+
+def _marsad_recon(db, pid, start, end):
+    """The same totals as connectors.odoo.recon, from what Marsad holds."""
+    out = []
+    F = lambda ds: select(Fact).where(Fact.project_id == pid, Fact.dataset == ds)
+    def q(cols, ds, dated=True, to_end=False):
+        st = select(*cols).where(Fact.project_id == pid, Fact.dataset == ds)
+        if dated:
+            st = st.where(Fact.date <= end)
+            if not to_end:
+                st = st.where(Fact.date >= start)
+        return st
+    rows = db.execute(q([Fact.channel, func.sum(Fact.amount)], "sales").group_by(Fact.channel)).all()
+    by = {c or "": float(a or 0) for c, a in rows}
+    pos = by.pop("نقطة بيع", 0.0)
+    ret = by.pop("مرتجع", 0.0)
+    out += [("المبيعات", "فواتير مبيعات مرحّلة", sum(by.values())), ("المبيعات", "إشعارات دائنة (مرتجعات)", ret),
+            ("المبيعات", "نقطة بيع غير مفوترة", pos),
+            ("المبيعات", "إيرادات المبيعات في دفتر الأستاذ (للمعلومة)", sum(by.values()) + ret)]
+    bal = defaultdict(float)
+    for t, p_, a in db.execute(q([Fact.channel, Fact.party, func.sum(Fact.amount)], "balances", dated=False)
+                               .group_by(Fact.channel, Fact.party)).all():
+        bal[p_ or "بدون شريك"] += float(a or 0) * (-1 if t == "مورد" else 1)
+    out += [("الأرصدة", k, v) for k, v in bal.items() if abs(v) > 0.005]
+    for b, i, o_ in db.execute(q([Fact.branch, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
+                                 to_end=True).group_by(Fact.branch)).all():
+        out.append(("الخزائن والمصارف", b or "", float(i or 0) - float(o_ or 0)))
+    for c, a in db.execute(q([Fact.party, func.sum(Fact.amount)], "expenses").group_by(Fact.party)).all():
+        if abs(float(a or 0)) > 0.005:
+            out.append(("المصاريف", c or "", float(a or 0)))
+    for b, qt, v in db.execute(q([Fact.branch, func.sum(Fact.qty), func.sum(Fact.amount)], "stock", dated=False)
+                               .group_by(Fact.branch)).all():
+        out.append(("المخزون (كمية)", b or "", float(qt or 0)))
+        out.append(("المخزون (قيمة)", b or "", float(v or 0)))
+    so = defaultdict(lambda: [0, 0.0])
+    for st, a in db.execute(q([Fact.channel, Fact.amount], "orders")).all():
+        so["الكل"][0] += 1; so["الكل"][1] += float(a or 0)
+        if (st or "").startswith("ملغي"):
+            so["ملغي"][0] += 1; so["ملغي"][1] += float(a or 0)
+        if st == "عرض سعر":
+            so["عرض سعر"][0] += 1; so["عرض سعر"][1] += float(a or 0)
+    for k, (n, v) in so.items():
+        out += [("أوامر البيع", f"{k} — العدد", n), ("أوامر البيع", f"{k} — القيمة", v)]
+    pv = db.execute(q([func.sum(Fact.amount)], "purchases")).scalar()
+    out.append(("المشتريات", "أوامر شراء مؤكدة", float(pv or 0)))
+    return out
+
+
+@app.get("/projects/{pid}/odoo/recon", response_class=HTMLResponse)
+def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=Depends(get_db), u=Depends(user)):
+    """Every figure Marsad shows for an Odoo unit, against Odoo's own totals worked out another way."""
+    p = db.get(Project, pid)
+    if not p or p.connector != "odoo":
+        raise HTTPException(404)
+    today_ = today()
+    e = date.fromisoformat(end) if end else today_
+    s = date.fromisoformat(start) if start else e.replace(day=1)
+    err = ""
+    try:
+        theirs = odoo.recon(odoo.client_for(p), s, e)
+    except Exception as ex:   # the unit's Odoo may be unreachable
+        theirs, err = [], f"ما قدرتش نوصل لأودو: {ex}"
+    ours = _marsad_recon(db, pid, s, e)
+    keys = []
+    T, M = {}, {}
+    for sec, k, v in theirs:
+        T[(sec, k)] = T.get((sec, k), 0) + v
+        keys.append((sec, k)) if (sec, k) not in keys else None
+    for sec, k, v in ours:
+        M[(sec, k)] = M.get((sec, k), 0) + v
+        keys.append((sec, k)) if (sec, k) not in keys else None
+    order = ["المبيعات", "أوامر البيع", "المشتريات", "المصاريف", "الخزائن والمصارف", "الأرصدة", "المخزون (كمية)", "المخزون (قيمة)"]
+    keys.sort(key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[1]))
+    rows, bad = [], 0
+    for sec, k in keys:
+        a, b = T.get((sec, k)), M.get((sec, k))
+        diff = (b or 0) - (a or 0)
+        ok = abs(diff) <= max(0.5, abs(a or 0) * 0.0001)
+        info = "للمعلومة" in k
+        if not ok and not info:
+            bad += 1
+        rows.append({"sec": sec, "key": k, "odoo": a, "marsad": b, "diff": diff, "ok": ok or info})
+    return render(request, "odoo_recon.html", _db=db, p=p, rows=rows, bad=bad, start=s, end=e, err=err,
+                  checked=len([r for r in rows if "للمعلومة" not in r["key"]]))
 
 
 @app.get("/projects/{pid}/smart", response_class=HTMLResponse)

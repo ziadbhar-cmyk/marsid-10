@@ -649,3 +649,102 @@ def sync_project(db, project, full=False):
     project.last_error = "\n".join(errors)[:2000]
     db.commit()
     return total, errors
+
+
+# ------------------------------------------------------------------ reconciliation: Odoo's own totals
+def recon(o, start, end):
+    """Totals worked out in Odoo independently of the pullers above (from the ledger and the documents
+    themselves), so Marsad can be checked against them. Returns [(section, key, value)]."""
+    s, e = str(start), str(end)
+    out = []
+    aml = "account.move.line"
+    posted = [("parent_state", "=", "posted")]
+    acc = _acc_types(o)
+    # sales: invoice headers (untaxed, signed) and POS tickets, and the ledger's income accounts
+    if o.has_model("account.move"):
+        inv = ref = 0.0
+        for rows in o.read_all("account.move", [("move_type", "in", ["out_invoice", "out_refund"]), ("state", "=", "posted"),
+                                                ("invoice_date", ">=", s), ("invoice_date", "<=", e)],
+                               o.pick("account.move", ["move_type", "amount_untaxed_signed"])):
+            for r in rows:
+                v = r.get("amount_untaxed_signed") or 0
+                if r.get("move_type") == "out_refund":
+                    ref += v
+                else:
+                    inv += v
+        out += [("المبيعات", "فواتير مبيعات مرحّلة", inv), ("المبيعات", "إشعارات دائنة (مرتجعات)", ref)]
+    if o.has_model("pos.order"):
+        pos = sum(r.get("amount_total") or 0 for rows in o.read_all(
+            "pos.order", [("state", "in", ["paid", "done"]), ("date_order", ">=", s), ("date_order", "<=", e + " 23:59:59")],
+            ["amount_total"]) for r in rows)
+        out.append(("المبيعات", "نقطة بيع غير مفوترة", pos))
+    if acc:
+        inc = sum(-(r.get("balance") or 0) for rows in o.read_all(
+            aml, posted + [("account_id.account_type", "in", ["income"]), ("date", ">=", s), ("date", "<=", e)],
+            ["balance"]) for r in rows)
+        out.append(("المبيعات", "إيرادات المبيعات في دفتر الأستاذ (للمعلومة)", inc))
+        # customers and suppliers: open balances in the ledger, per partner, up to the end date
+        bal = defaultdict(float)
+        for rows in o.read_all(aml, posted + [("account_id.account_type", "in", ["asset_receivable", "liability_payable"]),
+                                              ("date", "<=", e)], ["partner_id", "balance", "account_id"]):
+            for r in rows:
+                bal[m2o(r.get("partner_id")) or "بدون شريك"] += r.get("balance") or 0
+        for p, v in bal.items():
+            if abs(v) > 0.005:
+                out.append(("الأرصدة", p, v))     # + they owe us, - we owe them
+        # cash and banks: closing balance of each box
+        accs = {a["id"]: a["name"] for a in o.kw("account.account", "search_read", domain=[("account_type", "=", "asset_cash")],
+                                                  fields=["name"])}
+        for j in o.kw("account.journal", "search_read", domain=[("type", "in", ["bank", "cash"])],
+                      fields=["name", "default_account_id"]):
+            aid = m2o_id(j.get("default_account_id"))
+            if aid in accs:
+                accs[aid] = j["name"]
+        cb = defaultdict(float)
+        if accs:
+            for rows in o.read_all(aml, posted + [("account_id", "in", list(accs)), ("date", "<=", e)], ["account_id", "balance"]):
+                for r in rows:
+                    cb[accs.get(m2o_id(r.get("account_id")), "?")] += r.get("balance") or 0
+        for k, v in cb.items():
+            out.append(("الخزائن والمصارف", k, v))
+        # expenses of the period, per account
+        ex = defaultdict(float)
+        for rows in o.read_all(aml, posted + [("account_id.account_type", "in", ["expense", "expense_depreciation"]),
+                                              ("date", ">=", s), ("date", "<=", e)], ["account_id", "balance"]):
+            for r in rows:
+                ex[m2o(r.get("account_id"))] += r.get("balance") or 0
+        for k, v in ex.items():
+            if abs(v) > 0.005:
+                out.append(("المصاريف", k, v))
+    # stock on hand now, per warehouse
+    if o.has_model("stock.quant"):
+        sq = defaultdict(lambda: [0.0, 0.0])
+        for rows in o.read_all("stock.quant", [("location_id.usage", "=", "internal")],
+                               o.pick("stock.quant", ["warehouse_id", "location_id", "quantity", "value"])):
+            for r in rows:
+                k = m2o(r.get("warehouse_id")) or m2o(r.get("location_id"))
+                sq[k][0] += r.get("quantity") or 0
+                sq[k][1] += r.get("value") or 0
+        for k, (q, v) in sq.items():
+            out.append(("المخزون (كمية)", k, q))
+            out.append(("المخزون (قيمة)", k, v))
+    # sale orders of the period, by Odoo's own state
+    if o.has_model("sale.order"):
+        so = defaultdict(lambda: [0, 0.0])
+        for rows in o.read_all("sale.order", [("date_order", ">=", s), ("date_order", "<=", e + " 23:59:59")],
+                               ["state", "amount_total"]):
+            for r in rows:
+                so["الكل"][0] += 1; so["الكل"][1] += r.get("amount_total") or 0
+                if r.get("state") == "cancel":
+                    so["ملغي"][0] += 1; so["ملغي"][1] += r.get("amount_total") or 0
+                if r.get("state") in ("draft", "sent"):
+                    so["عرض سعر"][0] += 1; so["عرض سعر"][1] += r.get("amount_total") or 0
+        for k, (n, v) in so.items():
+            out.append(("أوامر البيع", f"{k} — العدد", n))
+            out.append(("أوامر البيع", f"{k} — القيمة", v))
+    if o.has_model("purchase.order"):
+        po = sum(r.get("amount_total") or 0 for rows in o.read_all(
+            "purchase.order", [("state", "in", ["purchase", "done"])], ["amount_total", "date_approve", "date_order"])
+            for r in rows if s <= ((r.get("date_approve") or r.get("date_order") or "")[:10]) <= e)
+        out.append(("المشتريات", "أوامر شراء مؤكدة", po))
+    return out
