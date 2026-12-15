@@ -887,9 +887,11 @@ def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=De
     s = date.fromisoformat(start) if start else e.replace(day=1)
     err = ""
     try:
-        theirs = odoo.recon(odoo.client_for(p), s, e)
+        oc = odoo.client_for(p)
+        oc.login()
+        theirs = odoo.recon(oc, s, e)
     except Exception as ex:   # the unit's Odoo may be unreachable
-        theirs, err = [], f"ما قدرتش نوصل لأودو: {ex}"
+        theirs, err = [], f"ما قدرتش نوصل لأودو: {odoo._fault(ex)}"
     ours = _marsad_recon(db, pid, s, e)
     keys = []
     T, M = {}, {}
