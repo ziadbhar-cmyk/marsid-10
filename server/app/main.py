@@ -893,10 +893,18 @@ def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=De
     ours = _marsad_recon(db, pid, s, e)
     keys = []
     T, M = {}, {}
+    errors = [f"{k}: {v}" for sec, k, v in theirs if sec == "خطأ"]
+    theirs = [x for x in theirs if x[0] != "خطأ"]
+    skip = {k for k in errors}
     for sec, k, v in theirs:
         T[(sec, k)] = T.get((sec, k), 0) + v
         keys.append((sec, k)) if (sec, k) not in keys else None
+    failed = {e.split(":")[0] for e in errors}
+    sec_of = {"نقطة البيع": "المبيعات", "المخزون": "المخزون"}
     for sec, k, v in ours:
+        if sec in failed or (sec.startswith("المخزون") and "المخزون" in failed) or \
+           (k == "نقطة بيع غير مفوترة" and "نقطة البيع" in failed):
+            continue
         M[(sec, k)] = M.get((sec, k), 0) + v
         keys.append((sec, k)) if (sec, k) not in keys else None
     order = ["المبيعات", "أوامر البيع", "المشتريات", "المصاريف", "الخزائن والمصارف", "الأرصدة", "المخزون (كمية)", "المخزون (قيمة)"]
@@ -910,7 +918,7 @@ def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=De
         if not ok and not info:
             bad += 1
         rows.append({"sec": sec, "key": k, "odoo": a, "marsad": b, "diff": diff, "ok": ok or info})
-    return render(request, "odoo_recon.html", _db=db, p=p, rows=rows, bad=bad, start=s, end=e, err=err,
+    return render(request, "odoo_recon.html", _db=db, p=p, rows=rows, bad=bad, start=s, end=e, err=err, errors=errors,
                   checked=len([r for r in rows if "للمعلومة" not in r["key"]]))
 
 

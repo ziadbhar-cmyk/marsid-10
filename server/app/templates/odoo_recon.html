@@ -9,6 +9,7 @@
   <a class="btn btn-outline-secondary" href="/projects/{{ p.id }}/agent/sync" onclick="return false" style="display:none"></a>
 </form>
 {% if err %}<div class="alert alert-danger">{{ err }}</div>{% endif %}
+{% for x in errors or [] %}<div class="alert alert-secondary py-2 small"><i class="bi bi-info-circle"></i> ما قدرتش نحسب «{{ x.split(':')[0] }}» من أودو: <span dir="ltr">{{ x.split(':',1)[1] }}</span></div>{% endfor %}
 {% if not err %}
 <div class="alert {{ 'alert-success' if not bad else 'alert-warning' }}">
   {% if not bad %}<i class="bi bi-check-circle"></i> كل الأرقام مطابقة ({{ checked }} رقم).
