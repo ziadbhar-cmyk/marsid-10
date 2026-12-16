@@ -1322,9 +1322,9 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "exchange": exchange, "manual": []}
 
 
-FKEYS = ("account", "branch", "item", "party", "qty", "cmp", "cols", "top", "nz", "sort", "dir")
+FKEYS = ("account", "branch", "item", "party", "qty", "cmp", "who", "cols", "top", "nz", "sort", "dir")
 FILTERS = contextvars.ContextVar("report_filters", default={})
-FLABEL = {"account": "الخزينة", "branch": "الفرع", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "cols": "أعمدة مختارة",
+FLABEL = {"account": "الخزينة", "branch": "الفرع", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "who": "حسب اللي أدخل العملية", "cols": "أعمدة مختارة",
           "top": "أول", "nz": "بدون الصفوف الصفرية", "sort": "مرتب", "dir": ""}
 
 
@@ -1337,6 +1337,8 @@ def _flt_chips(f):
             out.append(("أعمدة مختارة", str(len([x for x in v.split(",") if x.strip()]))))
         elif k == "cmp":
             out.append(("مقارنة مع الفترة السابقة", "1"))
+        elif k == "who":
+            out.append(("حسب اللي أدخل العملية", "1"))
         elif k == "top":
             out.append((f"أول {v} صف", "1"))
         elif k == "sort":
@@ -1609,7 +1611,7 @@ def report_columns(request: Request, g: str = "", report: str = "", start: str =
     from fastapi.responses import JSONResponse
     if report not in R.REPORTS:
         return JSONResponse({"cols": []})
-    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "item", "party", "qty", "cmp")}
+    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "item", "party", "qty", "cmp", "who")}
     key = (g, report, start, end, gran, tuple(sorted(f.items())), ING.DATA_VERSION["v"])
     if key not in _COLS:
         sc = _scope(db, g, start, end, gran, f=f)

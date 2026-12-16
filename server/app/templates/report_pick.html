@@ -99,6 +99,9 @@
   <div class="pf" data-k="cmp"><label><i class="bi bi-arrow-left-right"></i> مقارنة مع الفترة السابقة</label>
     <div class="pk-chips"><label><input type="radio" name="cmp" value="" {{ '' if request.query_params.get('cmp') else 'checked' }}> بدون مقارنة</label>
     <label><input type="radio" name="cmp" value="1" {{ 'checked' if request.query_params.get('cmp') }}> مع المقارنة</label></div></div>
+  <div class="pf" data-k="who"><label><i class="bi bi-person-badge"></i> البائع حسب</label>
+    <div class="pk-chips"><label><input type="radio" name="who" value="" {{ '' if request.query_params.get('who') else 'checked' }}> مندوب المبيعات المسجّل</label>
+    <label><input type="radio" name="who" value="u" {{ 'checked' if request.query_params.get('who') }}> اللي أدخل العملية في المنظومة</label></div></div>
 </div>
 </div>
 
@@ -178,6 +181,7 @@
     const p=new URLSearchParams({report:r.value,g:G(),start:st.value,end:en.value,gran:f.querySelector('#gr').value});
     ['account','branch','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
     if(qty)p.set('qty','1');if(cmp)p.set('cmp','1');
+    if(shown().includes('who')&&f.querySelector('input[name=who]:checked').value)p.set('who','u');
     const key=p.toString(); if(key===colsKey) return; colsKey=key;
     const box=document.getElementById('colbox'); box.innerHTML='<span class="text-muted small">جاري تحميل الأعمدة…</span>';
     const my=++colsReq;
@@ -217,6 +221,7 @@
     if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
     if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
     if(fl.includes('cmp')&&f.querySelector('input[name=cmp]:checked').value) ex.push('مع مقارنة بالفترة السابقة');
+    if(fl.includes('who')&&f.querySelector('input[name=who]:checked').value) ex.push('حسب اللي أدخل العملية');
     const cb=[...document.querySelectorAll('#colbox input')]; const con=cb.filter(x=>x.checked).length;
     if(cb.length&&con<cb.length) ex.push(con+' من '+cb.length+' عمود');
     const tp=document.getElementById('f-top'); if(tp&&tp.value&&!tp.disabled) ex.push('أول '+tp.value+' صف');

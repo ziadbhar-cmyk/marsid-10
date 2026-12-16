@@ -378,6 +378,8 @@ def sales_sellers(sc):
     """Each salesperson or user who made the sale: invoices, sales, returns, net, cost, profit, average and share.
     The name comes from the source system (Odoo: the invoice's salesperson; POS: the cashier)."""
     q = sc.base([Fact.project_id, Fact.doc, Fact.extra, Fact.amount, func.coalesce(Fact.amount2, 0)], "sales")
+    by_user = sc.f.get("who") == "u"
+    keys = (("أدخلها",) + SELLER_KEYS) if by_user else SELLER_KEYS
     per_doc = {}
     for pid, doc, extra, a, c in sc.rows(q):
         k = (pid, doc)
@@ -387,7 +389,7 @@ def sales_sellers(sc):
                 ex = json.loads(extra) or {}
             except ValueError:
                 ex = {}
-            d[0] = next((str(ex[x]).strip() for x in SELLER_KEYS if str(ex.get(x) or "").strip()), None)
+            d[0] = next((str(ex[x]).strip() for x in keys if str(ex.get(x) or "").strip()), None)
         d[1] += float(a or 0); d[2] += float(c or 0)
     agg = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0])   # invoices, sales, returns, cost, returns count
     for (pid, doc), (who, a, c) in per_doc.items():
@@ -408,11 +410,16 @@ def sales_sellers(sc):
     tnet = ts + tr
     total = ["المجموع", "", tn, ts, T(4) or None, tr or None, tnet, tc, tnet - tc, pct(tnet - tc, tnet),
              (ts / tn) if tn else None, 1.0 if tnet else None]
-    notes = ["البائع من المنظومة نفسها: في أودو بائع الفاتورة، وفي نقطة البيع الكاشير اللي سجّلها.",
+    notes = (["حسب المستخدم اللي أدخل أمر البيع (أو الفاتورة لو ما عندهاش أمر) في المنظومة."] if by_user else
+             ["البائع من المنظومة نفسها: في أودو مندوب المبيعات المسجّل على أمر البيع (ولو ما فيش أمر، على الفاتورة)، "
+              "وفي نقطة البيع الموظف اللي سجّلها.",
+              "لو بائع ما ظهرش، يكون أمر البيع مسجّل باسم موظف ثاني في حقل «مندوب المبيعات»: "
+              "جرّب خيار «حسب اللي أدخل العملية»."])
+    notes += [
              "المرتجع ينحسب على نفس البائع اللي سجّل إشعار المرتجع."]
     if any(r[1] == "غير محدد" for r in rows):
         notes.append("\"غير محدد\": فواتير ما عليهاش بائع في المنظومة.")
-    return rep("sales_sellers", "المبيعات حسب البائع / المستخدم",
+    return rep("sales_sellers", "المبيعات حسب " + ("المستخدم اللي أدخلها" if by_user else "البائع / المستخدم"),
                [col("المنظومة", "text"), col("البائع / المستخدم", "text"), col("الفواتير", "int"), col("المبيعات"),
                 col("عدد المرتجعات", "int"), col("المرتجعات"), col("صافي المبيعات"), col("التكلفة"), col("مجمل الربح"),
                 col("الهامش", "pct"), col("متوسط الفاتورة"), col("النصيب من المبيعات", "pct")],
@@ -2834,7 +2841,8 @@ def picker(section):
             continue
         flt = MODULE_FILTERS.get(m, [])
         reps = [{"key": k, "title": t, "desc": REPORT_DESC.get(k, ""), "asof": k in ASOF, "gran": k in NEEDS_GRAN,
-                 "filters": [x for x in flt if not (x == "qty" and k in QTY_NATIVE)] + (["account"] if k == "cash_ledger" and "account" not in flt else [])}
+                 "filters": [x for x in flt if not (x == "qty" and k in QTY_NATIVE)] + (["account"] if k == "cash_ledger" and "account" not in flt else [])
+                            + (["who"] if k == "sales_sellers" else [])}
                 for k, t, _f in meta["reports"] if k not in PICK_SKIP]
         if reps:
             groups.append({"module": m, "title": meta["title"], "reports": reps})

@@ -254,8 +254,20 @@ def pull_sales(o, mp):
             except Exception:
                 pass
         mf = o.pick("account.move", ["move_type", "invoice_user_id", "team_id", "invoice_origin", "payment_state",
-                                     "ref", "reversed_entry_id"])
+                                     "ref", "reversed_entry_id", "create_uid"])
         moves = o.read_ids("account.move", [m2o_id(r.get("move_id")) for r in lines], mf)
+        # the sale order behind each invoice: its salesperson and the user who entered it
+        orders = {}
+        if o.has_model("sale.order"):
+            names = sorted({n.strip() for mv in moves.values() for n in (mv.get("invoice_origin") or "").split(",")
+                            if n.strip()})
+            sf = o.pick("sale.order", ["name", "user_id", "create_uid"])
+            for i in range(0, len(names), CHUNK):
+                try:
+                    for so in o.kw("sale.order", "search_read", domain=[("name", "in", names[i:i + CHUNK])], fields=sf):
+                        orders[so["name"]] = so
+                except Exception:
+                    break
         used_cogs = set()
         for r in lines:
             mid = m2o_id(r.get("move_id"))
@@ -280,8 +292,13 @@ def pull_sales(o, mp):
                    "customer": m2o(r.get("partner_id")), "branch": m2o(mv.get("team_id")),
                    "channel": "مرتجع" if refund else ("عربون" if is_down else "فاتورة"),
                    "item": item[:300], "item_code": str(pid or ""), "qty": qty, "amount": amount, "cost": cost,
-                   "x_البائع": m2o(mv.get("invoice_user_id")), "x_أمر البيع": mv.get("invoice_origin") or "",
+                   "x_أمر البيع": mv.get("invoice_origin") or "",
                    "x_حالة الدفع": mv.get("payment_state") or ""}
+            so = next((orders[n.strip()] for n in (mv.get("invoice_origin") or "").split(",") if n.strip() in orders), {})
+            row["x_بائع أمر البيع"] = m2o(so.get("user_id")) or ""
+            row["x_بائع الفاتورة"] = m2o(mv.get("invoice_user_id")) or ""
+            row["x_البائع"] = row["x_بائع أمر البيع"] or row["x_بائع الفاتورة"]
+            row["x_أدخلها"] = m2o(so.get("create_uid")) or m2o(mv.get("create_uid")) or ""
             if is_down:
                 row["x_عربون"] = "نعم"
             if mv.get("reversed_entry_id"):
@@ -299,14 +316,17 @@ def pull_sales(o, mp):
                             "amount": r.get("amount_total") or 0, "x_البائع": m2o(r.get("user_id")),
                             "cost": (r.get("amount_total") or 0) - margin if isinstance(margin, (int, float)) else None})
     if o.has_model("pos.order"):      # POS tickets that were not turned into invoices
-        f = o.pick("pos.order", ["name", "date_order", "partner_id", "amount_total", "config_id", "margin", "user_id"])
+        f = o.pick("pos.order", ["name", "date_order", "partner_id", "amount_total", "config_id", "margin", "user_id",
+                                 "employee_id", "create_uid"])
         for rows in o.read_all("pos.order", [("state", "in", ["paid", "done"])], f):
             for r in rows:
                 margin = r.get("margin")
                 out.append({"uid": f"pos-{r['id']}", "date": (r.get("date_order") or "")[:10],
                             "doc_no": r["name"], "customer": m2o(r.get("partner_id")) or "نقدي",
                             "branch": m2o(r.get("config_id")), "channel": "نقطة بيع",
-                            "amount": r.get("amount_total") or 0, "x_البائع": m2o(r.get("user_id")),
+                            "amount": r.get("amount_total") or 0,
+                            "x_البائع": m2o(r.get("employee_id")) or m2o(r.get("user_id")),
+                            "x_أدخلها": m2o(r.get("create_uid")) or m2o(r.get("user_id")),
                             "cost": (r.get("amount_total") or 0) - margin if isinstance(margin, (int, float)) else None})
     return out, _stamp(), True
 
