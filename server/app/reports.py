@@ -371,6 +371,56 @@ def _sale_doc(extra):
         return ""
 
 
+SELLER_KEYS = ("البائع", "الكاشير", "المندوب", "الموظف")
+
+
+def sales_sellers(sc):
+    """Each salesperson or user who made the sale: invoices, sales, returns, net, cost, profit, average and share.
+    The name comes from the source system (Odoo: the invoice's salesperson; POS: the cashier)."""
+    q = sc.base([Fact.project_id, Fact.doc, Fact.extra, Fact.amount, func.coalesce(Fact.amount2, 0)], "sales")
+    per_doc = {}
+    for pid, doc, extra, a, c in sc.rows(q):
+        k = (pid, doc)
+        d = per_doc.setdefault(k, [None, 0.0, 0.0])
+        if d[0] is None and extra:
+            try:
+                ex = json.loads(extra) or {}
+            except ValueError:
+                ex = {}
+            d[0] = next((str(ex[x]).strip() for x in SELLER_KEYS if str(ex.get(x) or "").strip()), None)
+        d[1] += float(a or 0); d[2] += float(c or 0)
+    agg = defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0])   # invoices, sales, returns, cost, returns count
+    for (pid, doc), (who, a, c) in per_doc.items():
+        k = (sc.unit.get(pid, ""), who or "غير محدد")
+        if a < 0:
+            agg[k][2] += a; agg[k][4] += 1
+        else:
+            agg[k][0] += 1; agg[k][1] += a
+        agg[k][3] += c
+    total_net = sum(v[1] + v[2] for v in agg.values())
+    rows = []
+    for (unit, who), (n, s_, r_, c, nr) in sorted(agg.items(), key=lambda kv: -(kv[1][1] + kv[1][2])):
+        net = s_ + r_
+        rows.append([unit, who, n, s_, nr or None, r_ or None, net, c, net - c, pct(net - c, net),
+                     (s_ / n) if n else None, pct(net, total_net)])
+    T = lambda j: sum(r[j] or 0 for r in rows)
+    tn, ts, tr, tc = T(2), T(3), T(5), T(7)
+    tnet = ts + tr
+    total = ["المجموع", "", tn, ts, T(4) or None, tr or None, tnet, tc, tnet - tc, pct(tnet - tc, tnet),
+             (ts / tn) if tn else None, 1.0 if tnet else None]
+    notes = ["البائع من المنظومة نفسها: في أودو بائع الفاتورة، وفي نقطة البيع الكاشير اللي سجّلها.",
+             "المرتجع ينحسب على نفس البائع اللي سجّل إشعار المرتجع."]
+    if any(r[1] == "غير محدد" for r in rows):
+        notes.append("\"غير محدد\": فواتير ما عليهاش بائع في المنظومة.")
+    return rep("sales_sellers", "المبيعات حسب البائع / المستخدم",
+               [col("المنظومة", "text"), col("البائع / المستخدم", "text"), col("الفواتير", "int"), col("المبيعات"),
+                col("عدد المرتجعات", "int"), col("المرتجعات"), col("صافي المبيعات"), col("التكلفة"), col("مجمل الربح"),
+                col("الهامش", "pct"), col("متوسط الفاتورة"), col("النصيب من المبيعات", "pct")],
+               rows, sc, total, notes=notes,
+               chart={"type": "hbar", "labels": [r[1] for r in rows][:12],
+                      "series": [{"name": "صافي المبيعات", "values": [r[6] for r in rows][:12]}]})
+
+
 def sales_branches(sc):
     """Each branch (or warehouse the system sells from): invoices, sales, returns, net, cost, profit and its share."""
     q = sc.base([Fact.project_id, Fact.branch, Fact.doc, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
@@ -2221,6 +2271,7 @@ MODULES = OrderedDict([
         ("sales_day", "المبيعات اليومية", lambda sc: sales_period(sc, "day")),
         ("sales_payment", "المبيعات حسب طريقة الدفع", lambda sc: sales_payment(sc)),
         ("sales_branches", "المبيعات حسب الفرع", lambda sc: sales_branches(sc)),
+        ("sales_sellers", "المبيعات حسب البائع / المستخدم", lambda sc: sales_sellers(sc)),
         ("sales_returns", "المردودات", lambda sc: sales_returns(sc)),
         ("sales_status", "المبيعات حسب حالة الفاتورة (أودو)", lambda sc: sales_status(sc)),
     ]}),
@@ -2681,7 +2732,7 @@ MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 
 # the menu of each section in the top bar: (label, report) — each opens the options page with that report chosen
 SECTION_MENU = {
-    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("الفروع", "sales_branches"), ("طريقة الدفع", "sales_payment"), ("حالة الفاتورة", "sales_status")],
+    "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("الفروع", "sales_branches"), ("البائعين", "sales_sellers"), ("طريقة الدفع", "sales_payment"), ("حالة الفاتورة", "sales_status")],
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
     "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
@@ -2725,6 +2776,7 @@ PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
     "sales_branches": "كل فرع: الفواتير، الصافي، الربح، النصيب",
+    "sales_sellers": "كل بائع أو مستخدم: الفواتير، الصافي، الربح، متوسط الفاتورة، النصيب",
     "cash_receipts_accounts": "كل يوم: كم دخل في كل خزينة وكل مصرف (ووسيلة القبض: LYPAY، ONEPAY…)",
     "sales_status": "أودو: عروض الأسعار، المؤكد بانتظار الفوترة، المفوتر المدفوع وغير المدفوع، المرتجع والملغي — مع البائع",
     "sales_payment": "كل يوم: نقدي، مصرف، صك، آجل", "cash_payment": "القبض والصرف: نقدي، مصرف، صك",
