@@ -21,7 +21,7 @@
       <span><b>{{ 'كما في' if asof else 'الفترة' }}</b> {% if asof %}{{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
       {% if not asof and (gran_on or not keep.report) %}<span><b>التجميع</b> {{ GRANS[sc.gran] }}</span>{% endif %}
       {% for k, v in flt or [] %}<span class="rv-f"><b>{{ k }}</b>{% if v and v != '1' %} {{ v }}{% endif %}</span>{% endfor %}
-      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','branch','item','party','qty','cmp','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','branch','item','party','qty','cmp','who','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
     </div>
     <details class="rv-quick"><summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-calendar-range"></i> الفترة</summary><form class="d-flex gap-1 align-items-center flex-wrap rv-form mt-2" method="get">
       {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
