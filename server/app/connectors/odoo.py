@@ -19,6 +19,7 @@ What is pulled, and from where:
 """
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 import xmlrpc.client
@@ -639,14 +640,24 @@ def ensure_mappings(db, project):
     db.refresh(project)
 
 
-def sync_project(db, project, full=False):
+# what changes during the day and is read in daily reports is pulled every few minutes; the heavier snapshots
+# (stock, balances, purchases...) are pulled at most every SLOW_MINUTES, plus on "refresh now" and every night
+FAST = {"sales", "cash", "orders"}
+SLOW_MINUTES = 30
+
+
+def sync_project(db, project, full=False, everything=False):
     ensure_mappings(db, project)
     o = client_for(project)
     o.login()
     total = 0
     errors = []
+    t0 = time.monotonic()
     for mp in project.mappings:
         if not mp.enabled or mp.dataset not in PULLERS:
+            continue
+        if not (full or everything) and mp.dataset not in FAST and mp.last_run and \
+                (now() - mp.last_run).total_seconds() < SLOW_MINUTES * 60 and not mp.last_error:
             continue
         if full:
             mp.watermark_value = ""
@@ -665,6 +676,9 @@ def sync_project(db, project, full=False):
             errors.append(f"{mp.dataset}: {e}")
         db.commit()
     project.last_sync_at = now()
+    secs = time.monotonic() - t0
+    if secs > 60:   # a slow pull is worth knowing about before it becomes a problem
+        log(db, project.id, "", 0, True, f"Odoo: المزامنة أخذت {secs:.0f} ثانية")
     project.status = "connected" if not errors else "error"
     project.last_error = "\n".join(errors)[:2000]
     db.commit()
