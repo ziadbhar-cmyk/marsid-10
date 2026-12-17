@@ -42,6 +42,18 @@ def sync_one(pid, full=False):
         lk.release()
 
 
+def sync_one_wait(pid, timeout=90):
+    """Sync now and wait for it; if a sync is already running, wait for that one to finish instead."""
+    r = sync_one(pid)
+    if r != "running":
+        return r
+    lk = _lock(pid)
+    if lk.acquire(timeout=timeout):
+        lk.release()
+        return "ok (waited)"
+    return "running"
+
+
 def sync_one_bg(pid, full=False):
     threading.Thread(target=sync_one, args=(pid, full), daemon=True).start()
 

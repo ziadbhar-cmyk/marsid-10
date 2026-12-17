@@ -29,7 +29,7 @@ from .db import (AgentTask, Fact, Mapping, Project, SessionLocal, SyncLog, get_s
                  log, now, set_setting)
 from .excel_import import build_rows, guess_mapping, read_table
 from .ingest import upsert
-from .jobs import _recon_daily, daily_report_if_due, sync_health, sync_one_bg, tick
+from .jobs import _recon_daily, daily_report_if_due, sync_health, sync_one_bg, sync_one_wait, tick
 from .metrics import project_dashboard, overview, today
 from .notify import build_summary, send_telegram
 from . import reports as R
@@ -304,7 +304,7 @@ def _startup():
     if C.ENABLE_SCHEDULER:
         from apscheduler.schedulers.background import BackgroundScheduler
         sch = BackgroundScheduler(timezone=C.TIMEZONE)
-        sch.add_job(tick, "interval", minutes=C.SYNC_MINUTES, id="tick", max_instances=1, coalesce=True)
+        sch.add_job(tick, "interval", minutes=min(C.SYNC_MINUTES, C.ODOO_SYNC_MINUTES), id="tick", max_instances=1, coalesce=True)
         sch.add_job(daily_report_if_due, "interval", minutes=10, id="report", max_instances=1)
         sch.add_job(sync_health, "interval", minutes=10, id="health", max_instances=1)
         sch.add_job(warm_pages, "interval", minutes=1, id="warm", max_instances=1, coalesce=True)
@@ -1463,9 +1463,38 @@ def _report_view(request, g, module, report, start, end, gran, db):
     section = R.MODULE_SECTION.get(R.REPORTS[report][0]) if report else R.MODULE_SECTION.get(module)
     sec_title = R.SECTIONS[section]["title"] if section else ""
     return render(request, "report_view.html", _db=db, sc=sc, sections=sections, heading=heading, keep=keep,
-                  qs=qs, qs_nog=qs_nog, section=section, sec_title=sec_title,
+                  qs=qs, qs_nog=qs_nog, section=section, sec_title=sec_title, fresh=_freshness(db, sc),
                   flt=_flt_chips(sc.f),
                   asof=report in R.ASOF, gran_on=report in R.NEEDS_GRAN, rdesc=R.REPORT_DESC.get(report, ""))
+
+
+def _freshness(db, sc):
+    """When the report's companies were last pulled from Odoo (shown on the page; the time is absolute so a
+    cached page stays correct, and the browser works out "N minutes ago")."""
+    ps = db.query(Project).filter(Project.id.in_(sc.pids), Project.connector == "odoo").all()
+    if not ps:
+        return None
+    last = [p.last_sync_at for p in ps]
+    oldest = None if any(x is None for x in last) else min(last)
+    tz = ZoneInfo(C.TIMEZONE)
+    return {"iso": (oldest.isoformat() + "Z") if oldest else "",
+            "hm": oldest.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz).strftime("%H:%M") if oldest else "",
+            "today": sc.end >= today(), "g": sc.group["id"],
+            "error": any(p.status == "error" for p in ps)}
+
+
+@app.post("/reports/refresh.json")
+def report_refresh(g: str = Form(""), db=Depends(get_db), u=Depends(user)):
+    """Pull the report's Odoo companies right now and wait, so the page can reload with Odoo's latest."""
+    sc = _scope0(db, g, None, None, "month")
+    if not sc:
+        raise HTTPException(404)
+    pids = [p.id for p in db.query(Project).filter(Project.id.in_(sc.pids), Project.connector == "odoo")]
+    v0 = ING.DATA_VERSION["v"]
+    res = {pid: sync_one_wait(pid) for pid in pids}
+    ok = all(str(r).startswith("ok") for r in res.values())
+    return JSONResponse({"ok": ok, "changed": ING.DATA_VERSION["v"] != v0,
+                         "error": "" if ok else "؛ ".join(str(r)[:200] for r in res.values() if not str(r).startswith("ok"))})
 
 
 def _sections_from_request(sc, module, report, mods):

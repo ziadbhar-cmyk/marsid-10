@@ -6,6 +6,11 @@
       {% if section %}<div class="rv-crumb"><a href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}">{{ sec_title }}</a> <span>/</span></div>{% endif %}
       <h1>{{ heading }}</h1>
       {% if rdesc %}<div class="small" style="color:var(--muted)">{{ rdesc }}</div>{% endif %}
+      {% if fresh %}<div class="small rv-fresh" id="rvFresh" data-iso="{{ fresh.iso }}" data-g="{{ fresh.g }}" data-today="{{ 1 if fresh.today else 0 }}" style="color:var(--muted);margin-top:4px">
+        <i class="bi bi-clock-history"></i> آخر تحديث من أودو: <b>{{ fresh.hm or "—" }}</b> <span id="rvAgo"></span>{% if fresh.error %} <span style="color:#b42318">· آخر تحديث فيه خطأ</span>{% endif %}
+        <button type="button" class="btn btn-link btn-sm p-0 ms-2" id="rvRefresh"><i class="bi bi-arrow-repeat"></i> حدّث الآن</button>
+        <span id="rvMsg"></span>
+      </div>{% endif %}
     </div>
     {% if keep.report == 'recon_balances' %}<a class="btn btn-sm btn-outline-secondary" href="/recon/run?g={{ sc.group.id }}"><i class="bi bi-arrow-repeat"></i> افحص الآن</a>{% endif %}
     {% if not single %}<div class="rv-exp">
@@ -56,5 +61,26 @@
 {% if keep.report and not single %}<script>
 // prepare the downloadable PDF file in the background while the report is being read
 window.addEventListener('load',()=>setTimeout(()=>{fetch('/reports/export.pdf?{{ qs }}&warm=1').catch(()=>{});},1500));
+</script>{% endif %}
+{% if fresh %}<script>
+(function(){
+  var box=document.getElementById('rvFresh'); if(!box) return;
+  var iso=box.dataset.iso, ago=document.getElementById('rvAgo'), msg=document.getElementById('rvMsg'), btn=document.getElementById('rvRefresh');
+  function mins(){ return iso ? Math.floor((Date.now()-Date.parse(iso))/60000) : 1e9; }
+  function show(){ if(!iso){ago.textContent='';return;} var m=mins(); ago.textContent = m<1 ? '(توا)' : '(قبل '+m+' دقيقة)'; }
+  show(); setInterval(show, 30000);
+  var busy=false;
+  function refresh(auto){
+    if(busy) return; busy=true; btn.disabled=true; msg.textContent=' جاري جلب آخر الحركات من أودو…';
+    var fd=new FormData(); fd.append('g', box.dataset.g);
+    fetch('/reports/refresh.json',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+      if(j.ok){ if(j.changed || !auto){ location.reload(); } else { msg.textContent=' الأرقام مطابقة لأودو.'; iso=new Date().toISOString(); show(); } }
+      else { msg.textContent=' ما قدرتش نحدّث: '+(j.error||''); }
+    }).catch(function(){ msg.textContent=' ما قدرتش نحدّث توا.'; }).finally(function(){ busy=false; btn.disabled=false; });
+  }
+  btn.addEventListener('click', function(){ refresh(false); });
+  // a report that covers today is brought up to the minute automatically when it is opened
+  if(box.dataset.today==='1' && mins()>=2){ refresh(true); }
+})();
 </script>{% endif %}
 {% endblock %}
