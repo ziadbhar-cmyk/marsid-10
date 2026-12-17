@@ -30,7 +30,7 @@ td.l{width:30mm;color:#5B6B78;white-space:nowrap}
 </style>
 </head>
 <body>
-{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">طباعة</button><a href="/reports/voucher?g={{ sc.group.id }}&doc={{ v.doc|urlencode }}&pdf=1">PDF</a></div>{% endif %}
+{% if not pdf_mode %}<div class="toolbar"><button class="p" onclick="window.print()">طباعة</button><a href="/reports/voucher?g={{ sc.group.id }}&doc={{ v.doc|urlencode }}&pdf=1">PDF</a>{% if odoo_unit(sc) %} <a href="/reports/odoo?g={{ sc.group.id }}&doc={{ v.doc|urlencode }}" target="_blank">افتح في أودو</a>{% endif %}</div>{% endif %}
 <div class="v">
   <div class="top">
     <div><div class="co">{{ sc.name }}</div><div class="sub">{{ v.unit }} · قسم الحسابات</div></div>

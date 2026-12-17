@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="top"><div><h1>مطابقة المرصد مع أودو — {{ p.name }}</h1>
-<div class="sub">كل رقم محسوب في أودو بطريقة مستقلة (من دفتر الأستاذ والمستندات)، ومقارن بنفس الرقم في المرصد.</div></div></div>
+<div class="sub">كل رقم محسوب في أودو بطريقة مستقلة (من دفتر الأستاذ والمستندات)، ومقارن بنفس الرقم في المرصد.</div></div>
+<a class="btn btn-sm btn-outline-secondary" href="/projects/{{ p.id }}/odoo/quality"><i class="bi bi-clipboard-check"></i> ملاحظات تسجيل البيانات</a></div>
 <form class="d-flex flex-wrap gap-2 align-items-end mb-3" method="get">
   <div><label class="form-label small">من</label><input type="date" name="start" value="{{ start }}" class="form-control"></div>
   <div><label class="form-label small">إلى</label><input type="date" name="end" value="{{ end }}" class="form-control"></div>
@@ -24,9 +25,9 @@
 {% for r in rows %}
 <tr {% if not r.ok %}style="background:#fde8e8"{% endif %}>
   <td>{{ r.sec }}</td><td>{{ r.key }}</td>
-  <td class="num">{{ '' if r.odoo is none else '{:,.2f}'.format(r.odoo) }}</td>
-  <td class="num">{{ '' if r.marsad is none else '{:,.2f}'.format(r.marsad) }}</td>
-  <td class="num">{{ '' if r.ok else '{:,.2f}'.format(r.diff) }}</td>
+  <td class="num">{{ '' if r.odoo is none else fmt_money(r.odoo) }}</td>
+  <td class="num">{{ '' if r.marsad is none else fmt_money(r.marsad) }}</td>
+  <td class="num">{{ '' if r.ok else fmt_money(r.diff) }}</td>
   <td>{% if r.ok %}<i class="bi bi-check-lg text-success"></i>{% else %}<i class="bi bi-x-lg text-danger"></i>{% endif %}</td>
 </tr>
 {% endfor %}

@@ -10,6 +10,9 @@
         <i class="bi bi-clock-history"></i> آخر تحديث من أودو: <b>{{ fresh.hm or "—" }}</b> <span id="rvAgo"></span>{% if fresh.error %} <span style="color:#b42318">· آخر تحديث فيه خطأ</span>{% endif %}
         <button type="button" class="btn btn-link btn-sm p-0 ms-2" id="rvRefresh"><i class="bi bi-arrow-repeat"></i> حدّث الآن</button>
         <span id="rvMsg"></span>
+        {% for un in fresh.units %}<span class="ms-2">·
+          <a href="/projects/{{ un.id }}/odoo/recon?start={{ sc.start }}&end={{ sc.end }}" title="مطابقة كل أرقام المرصد مع أودو">مطابقة{% if fresh.units|length > 1 %} {{ un.name }}{% endif %}</a> ·
+          <a href="/projects/{{ un.id }}/odoo/quality" title="أخطاء في طريقة التسجيل في أودو">ملاحظات التسجيل</a></span>{% endfor %}
       </div>{% endif %}
     </div>
     {% if keep.report == 'recon_balances' %}<a class="btn btn-sm btn-outline-secondary" href="/recon/run?g={{ sc.group.id }}"><i class="bi bi-arrow-repeat"></i> افحص الآن</a>{% endif %}

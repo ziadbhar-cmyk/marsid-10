@@ -80,6 +80,12 @@ def daily_report_if_due():
             except Exception as e:
                 extra = [f"🔎 المطابقة ما كملتش: {e}"]
             msg = build_summary(db) + ("\n\n" + "\n".join(extra) if extra else "\n\n🔎 المطابقة مع أبو غريس: كل الحسابات مطابقة.")
+            try:
+                od = _odoo_daily(db)
+            except Exception as e:
+                od = [f"🔎 مطابقة أودو ما كملتش: {e}"]
+            if od:
+                msg += "\n\n" + "\n".join(od)
             ok, _ = send_telegram(db, msg)
             if ok:
                 set_setting(db, "last_report_day", key)
@@ -111,6 +117,35 @@ def _recon_daily(db):
             lines.append(f"🔎 مطابقة {grp.get('name', '')}: {len(gaps)} حساب فيه فرق مع أبو غريس")
             for g in gaps[:5]:
                 lines.append(f"   • {g['party']}: تغير في أبو غريس {g['d_bal']:,.0f} والمرصد {g['d_mov']:,.0f} (فرق {g['gap']:,.0f})")
+    return lines
+
+
+def _odoo_daily(db):
+    """Once a day, for every Odoo unit: pull fresh, check every Marsad figure of the month against Odoo's own
+    totals, and list mistakes in how things were recorded. Returns Telegram lines."""
+    from . import main as M
+    from .connectors import odoo as OD, odoo_quality as OQ
+    from .metrics import today
+    lines = []
+    t = today()
+    for p in db.query(Project).filter(Project.connector == "odoo").all():
+        sync_one(p.id)
+        db.expire_all()
+        rows, bad, err, errors = M.odoo_recon_rows(db, p, t.replace(day=1), t)
+        if err:
+            lines.append(f"🔎 {p.name}: {err}")
+        elif bad:
+            lines.append(f"🔎 {p.name}: {bad} رقم في المرصد مش مطابق لأودو هذا الشهر")
+            for r in [r for r in rows if not r["ok"]][:5]:
+                lines.append(f"   • {r['sec']} / {r['key']}: أودو {r['odoo'] or 0:,.3f} · المرصد {r['marsad'] or 0:,.3f}")
+        else:
+            lines.append(f"🔎 {p.name}: كل أرقام الشهر مطابقة لأودو ({len(rows)} رقم) ✅")
+        try:
+            oc = OD.client_for(p)
+            oc.login()
+            lines += OQ.summary_lines(p.name, OQ.checks(oc, t, days=1))
+        except Exception as e:
+            lines.append(f"🧾 {p.name}: ما قدرتش نفحص التسجيل ({OD._fault(e)})")
     return lines
 
 

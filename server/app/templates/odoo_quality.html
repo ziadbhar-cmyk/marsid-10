@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="top"><div><h1>ملاحظات على تسجيل البيانات — {{ p.name }}</h1>
+<div class="sub">أخطاء في طريقة التسجيل في أودو: الأرقام صحيحة تقنياً لكنها مضلّلة أو ناقصة. الفحص مباشر من أودو، وما يغيّر فيه شي.</div></div>
+<div class="d-flex gap-2"><a class="btn btn-sm btn-outline-secondary" href="/projects/{{ p.id }}/odoo/recon"><i class="bi bi-check2-all"></i> مطابقة الأرقام مع أودو</a></div></div>
+<form class="d-flex gap-2 align-items-end mb-3" method="get">
+  <div><label class="form-label small">آخر كم يوم</label>
+  <select name="days" class="form-select" onchange="this.form.submit()">{% for d in [1,3,7,14,30] %}<option value="{{ d }}" {{ 'selected' if d==days }}>{{ d }}</option>{% endfor %}</select></div>
+</form>
+{% if err %}<div class="alert alert-danger">{{ err }}</div>
+{% elif not found %}<div class="alert alert-success"><i class="bi bi-check-circle"></i> ما فيش ملاحظات — التسجيل نظيف في آخر {{ days }} يوم.</div>
+{% endif %}
+{% for x in found %}
+<div class="card mb-3" style="border-inline-start:4px solid {{ '#b42318' if x.level=='high' else ('#d97706' if x.level=='mid' else '#94a3b8') }}">
+  <div class="card-body">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <h2 class="h6 m-0">{{ x.title }}</h2>
+      <span class="small" style="color:var(--muted)">{{ x.count }}{% if x.amount %} · {{ fmt_money(x.amount) }}{% endif %}</span>
+    </div>
+    <div class="small mt-1" style="color:var(--muted)">{{ x.hint }}</div>
+    {% if x['items'] %}<div class="rv-scroll mt-2"><table class="tbl">
+      <thead><tr><th>المستند</th><th>الشريك</th><th class="num">المبلغ</th><th>تفاصيل</th></tr></thead>
+      <tbody>{% for d, party, amt, note in x['items'][:200] %}
+        <tr><td>{% if "/" in d.split(" · ")[0] or d[:1] in "SP" and d[1:2].isdigit() %}<a href="/reports/odoo?g=p{{ p.id }}&doc={{ d|urlencode }}" target="_blank">{{ d }}</a>{% else %}{{ d }}{% endif %}</td><td>{{ party }}</td><td class="num">{{ fmt_money(amt) if amt else '' }}</td><td class="small">{{ note }}</td></tr>
+      {% endfor %}</tbody></table></div>{% endif %}
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

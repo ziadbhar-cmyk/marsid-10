@@ -63,6 +63,7 @@ tr.sum td{font-weight:700;background:var(--accent-2);border-top:2px solid var(--
       <a href="#p-items" onclick="document.querySelector('[data-p=p-items]')?.click();return false"><i class="bi bi-box-seam"></i><span><b>{{ d.lines|length }}</b><small>صنف</small></span></a>
       <a href="#p-exp" onclick="document.querySelector('[data-p=p-exp]')?.click();return false"><i class="bi bi-receipt"></i><span><b>{{ d.expenses|length }}</b><small>مصاريف</small></span></a>
       {% if d.party %}<a href="/reports/statement?g={{ g }}&party={{ d.party|urlencode }}"><i class="bi bi-person-lines-fill"></i><span><b>كشف</b><small>حساب المورد</small></span></a>{% endif %}
+      {% if odoo_unit(sc) %}<a href="/reports/odoo?g={{ g }}&doc={{ d.doc|urlencode }}" target="_blank"><i class="bi bi-box-arrow-up-left"></i><span><b>أودو</b><small>افتح المستند فيه</small></span></a>{% endif %}
     </div>
     <div class="status" aria-label="مرحلة الفاتورة">
       {% set stage = 3 if sp >= 0.999 else 2 if sp > 0 else 1 if issued > 0 else 0 %}

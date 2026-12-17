@@ -738,7 +738,19 @@ def recon(o, start, end):
             for rows in o.read_all(aml, posted + [("account_id", "in", list(accs)), ("date", "<=", e)], ["account_id", "balance"]):
                 for r in rows:
                     cb[accs.get(m2o_id(r.get("account_id")), "?")] += r.get("balance") or 0
-        return [("الخزائن والمصارف", k, v) for k, v in cb.items()]
+        res = [("الخزائن والمصارف", k, v) for k, v in cb.items()]
+        # what came in and went out of each box during the period, line by line from the ledger
+        io_ = defaultdict(lambda: [0.0, 0.0])
+        if accs:
+            for rows in o.read_all(aml, posted + [("account_id", "in", list(accs)), ("date", ">=", s), ("date", "<=", e)],
+                                   ["account_id", "debit", "credit"]):
+                for r in rows:
+                    k = accs.get(m2o_id(r.get("account_id")), "?")
+                    io_[k][0] += r.get("debit") or 0
+                    io_[k][1] += r.get("credit") or 0
+        for k, (i, x) in io_.items():
+            res += [("حركة الخزائن في الفترة", f"{k} — داخل", i), ("حركة الخزائن في الفترة", f"{k} — خارج", x)]
+        return res
 
     def expenses():
         ex = defaultdict(float)
