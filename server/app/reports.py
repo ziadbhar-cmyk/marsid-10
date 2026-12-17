@@ -429,6 +429,96 @@ def sales_sellers(sc):
                       "series": [{"name": "صافي المبيعات", "values": [r[6] for r in rows][:12]}]})
 
 
+USER_KEYS = ("المستخدم", "أدخلها", "الكاشير")
+
+
+def _user_of(extra):
+    try:
+        ex = json.loads(extra) if extra else {}
+    except ValueError:
+        ex = {}
+    return next((str(ex[x]).strip() for x in USER_KEYS if str((ex or {}).get(x) or "").strip()), "") or "غير محدد"
+
+
+def _user_rows(sc, data, gran, extra_cols):
+    """data: (period key, unit, user) -> [docs set, values...]; returns rows sorted by period then amount."""
+    want = (sc.f.get("user") or "").strip()
+    multi = len(sc.pids) > 1
+    rows, per_user = [], defaultdict(float)
+    for (k, unit, who), (docs, vals) in sorted(data.items(), key=lambda kv: (kv[0][0], -kv[1][1][-1])):
+        if want and want not in who:
+            continue
+        per_user[who] += vals[-1]
+        rows.append([period_label(k, gran)] + ([unit] if multi else []) + [who, len(docs)] + vals)
+    return rows, per_user, multi
+
+
+def cash_in_users(sc, gran=None):
+    """Receipts entered by each user, per day (or period), by method. Transfers between our own boxes and
+    opening balances are left out."""
+    gran = gran or sc.gran
+    q = sc.base([Fact.project_id, Fact.date, Fact.doc, Fact.branch, Fact.channel, Fact.extra, Fact.amount], "cash").where(Fact.amount > 0)
+    data = defaultdict(lambda: [set(), [0.0] * (len(PAY_METHODS) + 1)])
+    for pid, d, doc, box, ch, extra, a in sc.rows(q):
+        if not d or ch == "تحويلات داخلية" or (ch or "").startswith("رصيد افتتاحي"):
+            continue
+        k = (period_key(d, gran), sc.unit.get(pid, ""), _user_of(extra))
+        e = data[k]
+        e[0].add((pid, doc))
+        e[1][PAY_METHODS.index(pay_method(box, extra))] += float(a or 0)
+        e[1][-1] += float(a or 0)
+    rows, per_user, multi = _user_rows(sc, data, gran, PAY_METHODS)
+    n0 = 2 + multi
+    grand = sum(r[-1] for r in rows)
+    for r in rows:
+        r.append(pct(r[-1], grand))
+    total = ["المجموع"] + ([""] if multi else []) + [f"{len(per_user)} مستخدم", sum(r[n0] for r in rows)] + \
+            [sum(r[n0 + 1 + j] for r in rows) for j in range(len(PAY_METHODS) + 1)] + [1.0 if grand else None]
+    top = sorted(per_user.items(), key=lambda kv: -kv[1])[:12]
+    return rep("cash_in_users", "المقبوضات حسب المستخدم",
+               [col("الفترة", "text")] + ([col("المنظومة", "text")] if multi else []) + [col("المستخدم", "text"), col("عدد الإذونات", "int")]
+               + [col("مقبوض " + m) for m in PAY_METHODS] + [col("مجموع المقبوضات"), col("النصيب", "pct")],
+               rows, sc, total,
+               notes=["المستخدم هو اللي أدخل إذن القبض في المنظومة.",
+                      "بدون التحويلات بين خزائنكم والأرصدة الافتتاحية، فمجموعه يساوي إذونات القبض في نفس الفترة ناقص الأرصدة الافتتاحية.",
+                      "اختار «يومي» في التجميع باش يطلع كل يوم بروحه، أو «سنوي» باش يطلع مجموع كل مستخدم."],
+               chart={"type": "hbar", "labels": [k for k, _ in top], "series": [{"name": "المقبوضات", "values": [v for _, v in top]}]})
+
+
+def expenses_users(sc, gran=None):
+    """Expenses entered by each user, per day (or period), with the biggest heading."""
+    gran = gran or sc.gran
+    q = sc.base([Fact.project_id, Fact.date, Fact.doc, Fact.party, Fact.extra, Fact.amount], "expenses")
+    data = defaultdict(lambda: [set(), [0.0]])
+    cats = defaultdict(lambda: defaultdict(float))
+    for pid, d, doc, cat, extra, a in sc.rows(q):
+        if not d or not a:
+            continue
+        k = (period_key(d, gran), sc.unit.get(pid, ""), _user_of(extra))
+        data[k][0].add((pid, doc))
+        data[k][1][0] += float(a or 0)
+        cats[k][cat or "بدون بند"] += float(a or 0)
+    rows, per_user, multi = _user_rows(sc, data, gran, [])
+    grand = sum(r[-1] for r in rows)
+    keys = [k for k in sorted(data, key=lambda k: (k[0], -data[k][1][-1]))
+            if not (sc.f.get("user") or "").strip() or sc.f["user"].strip() in k[2]]
+    for r, k in zip(rows, keys):
+        big = max(cats[k].items(), key=lambda kv: kv[1]) if cats[k] else ("", 0)
+        r += [pct(r[-1], grand), big[0], big[1] or None]
+    n0 = 2 + multi
+    total = ["المجموع"] + ([""] if multi else []) + [f"{len(per_user)} مستخدم", sum(r[n0] for r in rows), grand,
+                                                    1.0 if grand else None, "", None]
+    top = sorted(per_user.items(), key=lambda kv: -kv[1])[:12]
+    return rep("expenses_users", "المصروفات حسب المستخدم",
+               [col("الفترة", "text")] + ([col("المنظومة", "text")] if multi else []) + [col("المستخدم", "text"), col("عدد القيود", "int"),
+                col("المصروفات"), col("النصيب", "pct"), col("أكبر بند", "text"), col("قيمة أكبر بند")],
+               rows, sc, total,
+               notes=["المستخدم هو اللي أدخل المصروف في المنظومة (في أودو: اللي سجّله في تطبيق النفقات).",
+                      "المجموع يساوي تقرير المصاريف حسب البند في نفس الفترة.",
+                      "اختار «يومي» في التجميع باش يطلع كل يوم بروحه، أو «سنوي» باش يطلع مجموع كل مستخدم."],
+               chart={"type": "hbar", "labels": [k for k, _ in top], "series": [{"name": "المصروفات", "values": [v for _, v in top]}]})
+
+
 def sales_branches(sc):
     """Each branch (or warehouse the system sells from): invoices, sales, returns, net, cost, profit and its share."""
     q = sc.base([Fact.project_id, Fact.branch, Fact.doc, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))],
@@ -2325,6 +2415,8 @@ MODULES = OrderedDict([
         ("cash_period", "المقبوضات والمدفوعات", lambda sc: cash_period(sc)),
         ("cash_receipts_accounts", "المقبوضات حسب الخزينة والمصرف", lambda sc: cash_receipts_accounts(sc)),
         ("cash_payment", "المقبوضات والمدفوعات حسب طريقة الدفع", lambda sc: cash_payment(sc)),
+        ("cash_in_users", "المقبوضات حسب المستخدم", lambda sc: cash_in_users(sc)),
+        ("expenses_users", "المصروفات حسب المستخدم", lambda sc: expenses_users(sc)),
         ("employees", "سلف الموظفين", lambda sc: employees(sc)),
     ]}),
     ("receivables", {"title": "ديون الزبائن", "group": "op", "reports": [
@@ -2758,7 +2850,7 @@ SECTION_MENU = {
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
     "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
-    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("القبض حسب الحساب", "cash_receipts_accounts"), ("المصاريف", "expenses")],
+    "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("القبض حسب الحساب", "cash_receipts_accounts"), ("المقبوضات حسب المستخدم", "cash_in_users"), ("المصروفات حسب المستخدم", "expenses_users"), ("المصاريف", "expenses")],
     "fin": [("الدخل", "income"), ("التدفق النقدي", "cashflow"), ("المركز المالي", "balance")],
     "controls": [("المطابقة", "recon_balances"), ("الملخص", "controls"), ("تحت التكلفة", "control_below_cost"), ("مخزون سالب", "control_negative")],
 }
@@ -2793,7 +2885,7 @@ def section_of(path, qp):
 ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
 # reports that need a time breakdown (day / week / month)
-NEEDS_GRAN = {"sales_payment", "cash_payment", "cash_receipts_accounts", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
+NEEDS_GRAN = {"sales_payment", "cash_payment", "cash_in_users", "expenses_users", "cash_receipts_accounts", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
 PICK_SKIP = {"invoice_track"}  # opened from a purchase invoice
 
 REPORT_DESC = {
@@ -2832,6 +2924,8 @@ REPORT_DESC = {
     "internal_period": "الحساب الجاري حسب الفترة", "adjustments": "إيصالات التعديل بالتفصيل",
     "adjustments_parties": "إيصالات التعديل حسب الحساب", "income": "الإيرادات والتكاليف وصافي الربح",
     "cashflow": "الداخل والخارج من الفلوس", "balance": "الأصول والخصوم وحقوق الملكية",
+    "cash_in_users": "كل مستخدم كم قبض في اليوم أو الفترة، نقدي ومصرف وصك",
+    "expenses_users": "كل مستخدم كم سجّل مصروفات في اليوم أو الفترة، وأكبر بند عنده",
     "expenses": "المصاريف حسب البند", "controls": "ملخص كل التنبيهات",
     "control_below_cost": "فواتير تباعت تحت التكلفة", "control_no_cost": "أصناف تباعت بدون تكلفة",
     "control_negative": "أصناف رصيدها بالسالب", "control_big_adj": "إيصالات تعديل كبيرة",
@@ -2857,7 +2951,8 @@ def picker(section):
         flt = MODULE_FILTERS.get(m, [])
         reps = [{"key": k, "title": t, "desc": REPORT_DESC.get(k, ""), "asof": k in ASOF, "gran": k in NEEDS_GRAN,
                  "filters": [x for x in flt if not (x == "qty" and k in QTY_NATIVE)] + (["account"] if k == "cash_ledger" and "account" not in flt else [])
-                            + (["who"] if k == "sales_sellers" else [])}
+                            + (["who"] if k == "sales_sellers" else [])
+                            + (["user"] if k in ("cash_in_users", "expenses_users") else [])}
                 for k, t, _f in meta["reports"] if k not in PICK_SKIP]
         if reps:
             groups.append({"module": m, "title": meta["title"], "reports": reps})

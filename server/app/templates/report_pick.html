@@ -99,6 +99,8 @@
   <div class="pf" data-k="cmp"><label><i class="bi bi-arrow-left-right"></i> مقارنة مع الفترة السابقة</label>
     <div class="pk-chips"><label><input type="radio" name="cmp" value="" {{ '' if request.query_params.get('cmp') else 'checked' }}> بدون مقارنة</label>
     <label><input type="radio" name="cmp" value="1" {{ 'checked' if request.query_params.get('cmp') }}> مع المقارنة</label></div></div>
+  <div class="pf" data-k="user"><label for="f-user"><i class="bi bi-person-badge"></i> المستخدم (اختياري)</label>
+    <input id="f-user" name="user" class="form-control" list="dl-user" autocomplete="off" placeholder="اتركه فاضي لكل المستخدمين، أو اكتب جزء من الاسم" value="{{ request.query_params.get('user','') }}"><datalist id="dl-user"></datalist></div>
   <div class="pf" data-k="who"><label><i class="bi bi-person-badge"></i> البائع حسب</label>
     <div class="pk-chips"><label><input type="radio" name="who" value="" {{ '' if request.query_params.get('who') else 'checked' }}> مندوب المبيعات المسجّل</label>
     <label><input type="radio" name="who" value="u" {{ 'checked' if request.query_params.get('who') }}> اللي أدخل العملية في المنظومة</label></div></div>
@@ -170,7 +172,11 @@
     try{const r=await fetch('/reports/options.json?kind=branch&g='+encodeURIComponent(G()));const a=await r.json();
       sel.innerHTML='<option value="">كل الفروع</option>'+a.map(x=>'<option'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');}catch(e){}
   }
-  hook('item');hook('party');loadAccounts();loadBranches();
+  async function loadUsers(){
+    try{const a=await (await fetch('/reports/options.json?kind=user&g='+encodeURIComponent(G()))).json();
+      document.getElementById('dl-user').innerHTML=a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join('');}catch(e){}
+  }
+  hook('item');hook('party');loadAccounts();loadBranches();loadUsers();
   const wantCols=(document.getElementById('f-cols').value||'').split(',').filter(x=>x!=='');
   const wantSort='{{ request.query_params.get("sort","") }}';
   let colsReq=0, colsKey='';
@@ -179,7 +185,7 @@
     const qty=(shown().includes('qty')&&f.querySelector('input[name=qty]:checked').value)?'1':'';
     const cmp=(shown().includes('cmp')&&f.querySelector('input[name=cmp]:checked').value)?'1':'';
     const p=new URLSearchParams({report:r.value,g:G(),start:st.value,end:en.value,gran:f.querySelector('#gr').value});
-    ['account','branch','item','party'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
+    ['account','branch','item','party','user'].forEach(k=>{const el=document.getElementById('f-'+k);if(shown().includes(k)&&el.value)p.set(k,el.value);});
     if(qty)p.set('qty','1');if(cmp)p.set('cmp','1');
     if(shown().includes('who')&&f.querySelector('input[name=who]:checked').value)p.set('who','u');
     const key=p.toString(); if(key===colsKey) return; colsKey=key;
@@ -198,7 +204,7 @@
     }catch(e){box.innerHTML='<span class="text-muted small">تعذر تحميل الأعمدة</span>';}
   }
   let colT; const loadColsSoon=()=>{clearTimeout(colT);colT=setTimeout(loadCols,350);};
-  f.querySelector('select[name=g]').addEventListener('change',()=>{loadAccounts();loadBranches();});
+  f.querySelector('select[name=g]').addEventListener('change',()=>{loadAccounts();loadBranches();loadUsers();});
   function shown(){const r=f.querySelector('input[name=report]:checked');return r&&r.dataset.f?r.dataset.f.split(','):[];}
   function sync(){
     const r=f.querySelector('input[name=report]:checked');
@@ -221,6 +227,7 @@
     if(fl.includes('party')&&document.getElementById('f-party').value) ex.push('جهة: '+document.getElementById('f-party').value);
     if(fl.includes('qty')&&f.querySelector('input[name=qty]:checked').value) ex.push('كميات بس');
     if(fl.includes('cmp')&&f.querySelector('input[name=cmp]:checked').value) ex.push('مع مقارنة بالفترة السابقة');
+    if(fl.includes('user')&&document.getElementById('f-user').value) ex.push('مستخدم: '+document.getElementById('f-user').value);
     if(fl.includes('who')&&f.querySelector('input[name=who]:checked').value) ex.push('حسب اللي أدخل العملية');
     const cb=[...document.querySelectorAll('#colbox input')]; const con=cb.filter(x=>x.checked).length;
     if(cb.length&&con<cb.length) ex.push(con+' من '+cb.length+' عمود');
