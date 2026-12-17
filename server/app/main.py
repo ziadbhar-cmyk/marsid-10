@@ -330,9 +330,22 @@ def login_page(request: Request, next: str = "/"):
     return render(request, "login.html", next=next, error="")
 
 
+def owner_pw_ok(db, password):
+    """The owner's password: the one set from the users page (kept hashed), else the server's setting."""
+    h = get_setting(db, "owner_pw", "") or ""
+    if h:
+        return pw_ok(password, h)
+    return secrets.compare_digest(password, C.ADMIN_PASSWORD)
+
+
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
-    if secrets.compare_digest(username, C.ADMIN_USER) and secrets.compare_digest(password, C.ADMIN_PASSWORD):
+    db0 = SessionLocal()
+    try:
+        owner_ok = secrets.compare_digest(username.strip(), C.ADMIN_USER) and owner_pw_ok(db0, password)
+    finally:
+        db0.close()
+    if owner_ok:
         request.session.clear()
         request.session["user"] = username
         request.session["role"] = "owner"
@@ -364,7 +377,8 @@ def users_page(request: Request, msg: str = "", db=Depends(get_db), u=Depends(us
                          + (f" ({share['what']})" if share.get("what") else "") + ".\n\n"
                          f"الرابط: {share['url']}\nاسم الدخول: {share['username']}\nكلمة السر: {share['password']}\n\n"
                          "يُفضّل تغيير كلمة السر بعد أول دخول عن طريق المدير، ولا ترسلها لأحد.")
-    return render(request, "users.html", _db=db, users=load_users(db), choices=choices, names=dict(choices), msg=msg, share=share)
+    return render(request, "users.html", _db=db, users=load_users(db), choices=choices, names=dict(choices), msg=msg, share=share,
+                  admin_user=C.ADMIN_USER)
 
 
 def _scope_names(db, allow):
@@ -410,6 +424,19 @@ async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
             me["pw"] = pw_hash(pw); msg = f"تم تغيير كلمة سر {name}."
             request.session["share"] = {"name": me.get("name", name), "username": name, "password": pw,
                                         "what": "، ".join(_scope_names(db, me.get("allow", [])))}
+    elif act == "owner_password":
+        old, pw, pw2 = form.get("old") or "", form.get("password") or "", form.get("password2") or ""
+        if request.session.get("role") != "owner":
+            msg = "تغيير كلمة سر المدير للمدير بس."
+        elif not owner_pw_ok(db, old):
+            msg = "كلمة السر الحالية غلط."
+        elif len(pw) < 8:
+            msg = "كلمة السر الجديدة لازم 8 أحرف على الأقل."
+        elif pw != pw2:
+            msg = "كلمتين السر الجديدة مش متطابقات."
+        else:
+            set_setting(db, "owner_pw", pw_hash(pw))
+            msg = "تم تغيير كلمة سرك. استعملها من الدخول الجاي."
     elif me and act == "toggle":
         me["active"] = not me.get("active", True)
         msg = f"{name}: " + ("مفعّل" if me["active"] else "موقوف")
