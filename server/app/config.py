@@ -19,6 +19,8 @@ ADMIN_USER = os.getenv("ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 TIMEZONE = os.getenv("TIMEZONE", "Africa/Tripoli")
 SYNC_MINUTES = int(os.getenv("SYNC_MINUTES", "30"))
+# Odoo is pulled over its API, so it can be checked often; reports covering today then match Odoo within minutes
+ODOO_SYNC_MINUTES = int(os.getenv("ODOO_SYNC_MINUTES", "5"))
 CRON_KEY = os.getenv("CRON_KEY", "")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "")  # e.g. https://marsad.onrender.com
 ENABLE_SCHEDULER = os.getenv("ENABLE_SCHEDULER", "1") == "1"
