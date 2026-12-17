@@ -268,7 +268,8 @@ LOCAL = "دينار"
 
 
 def fmt_n(v):
-    return f"{float(v or 0):,.0f}"
+    from .report_export import money_text
+    return money_text(float(v or 0))
 
 
 def cur_name(c):
