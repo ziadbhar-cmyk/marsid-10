@@ -15,6 +15,21 @@ COLORS = ["#2F5D8A", "#E07B39", "#0F766E", "#9A3412", "#6B7A86"]
 
 # ------------------------------------------------------------------ formats
 
+def has_millimes(n):
+    """True when an amount has a fraction of a dinar (ignoring float noise), so it is shown to the millime."""
+    try:
+        n = float(n)
+    except Exception:
+        return False
+    return abs(n - round(n)) >= 0.0005
+
+
+def money_text(n):
+    """1,234 for whole dinars, 1,234.250 when there are millimes (like Odoo shows them)."""
+    n = float(n)
+    return f"{n:,.3f}" if has_millimes(n) else f"{n:,.0f}"
+
+
 def fmt(v, kind):
     if v is None or v == "":
         return ""
@@ -37,8 +52,8 @@ def fmt(v, kind):
         return f"{n:,.0f}"
     if kind == "rate":
         return f"{n:,.4f}".rstrip("0").rstrip(".")
-    s = f"{abs(n):,.0f}"
-    return f"({s})" if n < 0 else s
+    s = money_text(abs(n))
+    return f"({s})" if n < 0 and s.strip("0.,") else s
 
 
 def col_widths(columns):
@@ -156,6 +171,7 @@ HEAD_FILL = PatternFill("solid", fgColor="6B4763")
 SUB_FILL = PatternFill("solid", fgColor="F2F6F9")
 TOT_FILL = PatternFill("solid", fgColor="E3F4EF")
 THIN = Side(style="thin", color="D5DBE0")
+MONEY_MILLIMES = '#,##0.000;(#,##0.000);"-"'
 NUMFMT = {"money": '#,##0;(#,##0);"-"', "int": '#,##0', "pct": '0.0%', "date": 'dd/mm/yyyy', "rate": '0.0000'}
 
 
@@ -205,7 +221,7 @@ def to_xlsx(sections, scope, title):
                     cell.font = Font(name=font, bold=st in ("sub", "total", "head"))
                     cell.border = Border(bottom=THIN)
                     if kind in NUMFMT:
-                        cell.number_format = NUMFMT[kind]
+                        cell.number_format = MONEY_MILLIMES if kind == "money" and has_millimes(v) else NUMFMT[kind]
                     if st == "sub":
                         cell.fill = SUB_FILL
                     elif st == "total":
@@ -219,7 +235,7 @@ def to_xlsx(sections, scope, title):
                     cell.font = Font(name=font, bold=True)
                     cell.fill = TOT_FILL
                     if c["kind"] in NUMFMT:
-                        cell.number_format = NUMFMT[c["kind"]]
+                        cell.number_format = MONEY_MILLIMES if c["kind"] == "money" and has_millimes(v) else NUMFMT[c["kind"]]
             for j, c in enumerate(cols, 1):
                 w = 34 if (c["kind"] == "text" and j <= 2) else (6 if c["label"] == "#" else 15)
                 ws.column_dimensions[get_column_letter(j)].width = w

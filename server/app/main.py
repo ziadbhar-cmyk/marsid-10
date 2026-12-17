@@ -137,6 +137,9 @@ def money(v, digits=0):
     if v is None:
         return "—"
     try:
+        if digits == 0:
+            from .report_export import money_text
+            return money_text(v)
         return f"{float(v):,.{digits}f}"
     except Exception:
         return str(v)
