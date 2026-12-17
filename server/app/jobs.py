@@ -17,7 +17,7 @@ def _lock(pid):
         return _locks.setdefault(pid, threading.Lock())
 
 
-def sync_one(pid, full=False):
+def sync_one(pid, full=False, everything=False):
     lk = _lock(pid)
     if not lk.acquire(blocking=False):
         return "running"
@@ -26,7 +26,7 @@ def sync_one(pid, full=False):
         p = db.get(Project, pid)
         if not p or p.connector != "odoo":
             return "skip"
-        total, errors = odoo.sync_project(db, p, full=full)
+        total, errors = odoo.sync_project(db, p, full=full, everything=everything)
         return f"ok {total}" + (f" errors {len(errors)}" if errors else "")
     except Exception as e:
         try:
@@ -44,7 +44,7 @@ def sync_one(pid, full=False):
 
 def sync_one_wait(pid, timeout=90):
     """Sync now and wait for it; if a sync is already running, wait for that one to finish instead."""
-    r = sync_one(pid)
+    r = sync_one(pid, everything=True)
     if r != "running":
         return r
     lk = _lock(pid)
@@ -129,7 +129,7 @@ def _odoo_daily(db):
     lines = []
     t = today()
     for p in db.query(Project).filter(Project.connector == "odoo").all():
-        sync_one(p.id)
+        sync_one(p.id, full=True)      # once a day: everything, from scratch
         db.expire_all()
         rows, bad, err, errors = M.odoo_recon_rows(db, p, t.replace(day=1), t)
         if err:
