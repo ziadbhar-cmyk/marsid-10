@@ -330,10 +330,15 @@ def login_page(request: Request, next: str = "/"):
     return render(request, "login.html", next=next, error="")
 
 
+def _env_fp():
+    return hashlib.sha256(("marsad:" + C.ADMIN_PASSWORD).encode()).hexdigest()
+
+
 def owner_pw_ok(db, password):
     """The owner's password: the one set from the users page (kept hashed), else the server's setting."""
     h = get_setting(db, "owner_pw", "") or ""
-    if h:
+    # changing ADMIN_PASSWORD on the server resets it: the saved one only counts while the server's is unchanged
+    if h and get_setting(db, "owner_pw_env", "") == _env_fp():
         return pw_ok(password, h)
     return secrets.compare_digest(password, C.ADMIN_PASSWORD)
 
@@ -436,6 +441,7 @@ async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
             msg = "كلمتين السر الجديدة مش متطابقات."
         else:
             set_setting(db, "owner_pw", pw_hash(pw))
+            set_setting(db, "owner_pw_env", _env_fp())
             msg = "تم تغيير كلمة سرك. استعملها من الدخول الجاي."
     elif me and act == "toggle":
         me["active"] = not me.get("active", True)
