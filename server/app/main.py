@@ -45,7 +45,7 @@ app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)
 import hashlib
 ACL = contextvars.ContextVar("acl", default=None)   # None: the owner; a list: the scopes a reviewer may see
 VIEWER_PATHS = ("/reports/view", "/reports/print", "/reports/export", "/reports/doc", "/reports/statement",
-                "/reports/item", "/reports/voucher", "/reports/options.json", "/reports/columns.json",
+                "/reports/item", "/reports/voucher", "/reports/options.json", "/reports/columns.json", "/reports/odoo",
                 "/scope", "/search", "/logout")
 OPEN_PATHS = ("/static", "/manifest.webmanifest", "/sw.js", "/login", "/health", "/api/", "/cron/")
 
@@ -297,6 +297,15 @@ templates.env.globals.update(
     DOC_LABELS={"رقم الفاتورة", "الفاتورة", "رقم الإيصال", "المستند"},
     PARTY_LABELS={"المورد", "المورد / الطرف", "الطرف", "الزبون", "الدائن", "الموظف", "على حساب", "العميل"},
     NO_PARTY={"مصاريف بدون طرف (مدفوعة مباشرة)", "مدفوعة مباشرة", "غير محدد", "المجموع"})
+def _odoo_unit(sc):
+    """Does this report's company come from Odoo (so a document can be opened there)?"""
+    try:
+        return bool(sc.db.query(Project.id).filter(Project.id.in_(sc.pids), Project.connector == "odoo").first())
+    except Exception:
+        return False
+
+
+templates.env.globals.update(odoo_unit=_odoo_unit)
 templates.env.globals.update(fmt=rfmt, svg=svg_chart, rkey=rkey, GRANS=R.GRANS, MODULES=R.MODULES, col_widths=col_widths, density=density,
                              FULL_ORDER=R.FULL_ORDER)
 
@@ -858,6 +867,10 @@ def _marsad_recon(db, pid, start, end):
     for b, i, o_ in db.execute(q([Fact.branch, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash",
                                  to_end=True).group_by(Fact.branch)).all():
         out.append(("الخزائن والمصارف", b or "", float(i or 0) - float(o_ or 0)))
+    for b, i, o_ in db.execute(q([Fact.branch, func.sum(Fact.amount), func.sum(func.coalesce(Fact.amount2, 0))], "cash")
+                               .group_by(Fact.branch)).all():
+        out += [("حركة الخزائن في الفترة", f"{b or ''} — داخل", float(i or 0)),
+                ("حركة الخزائن في الفترة", f"{b or ''} — خارج", float(o_ or 0))]
     for c, a in db.execute(q([Fact.party, func.sum(Fact.amount)], "expenses").group_by(Fact.party)).all():
         if abs(float(a or 0)) > 0.005:
             out.append(("المصاريف", c or "", float(a or 0)))
@@ -886,6 +899,46 @@ def _marsad_recon(db, pid, start, end):
     return out
 
 
+def odoo_recon_rows(db, p, s, e):
+    """Marsad against Odoo's own totals for one Odoo unit: (rows, number of mismatches, error, per-section errors)."""
+    err = ""
+    try:
+        oc = odoo.client_for(p)
+        oc.login()
+        theirs = odoo.recon(oc, s, e)
+    except Exception as ex:   # the unit's Odoo may be unreachable
+        theirs, err = [], f"ما قدرتش نوصل لأودو: {odoo._fault(ex)}"
+    ours = _marsad_recon(db, p.id, s, e)
+    keys = []
+    T, M = {}, {}
+    errors = [f"{k}: {v}" for sec, k, v in theirs if sec == "خطأ"]
+    theirs = [x for x in theirs if x[0] != "خطأ"]
+    for sec, k, v in theirs:
+        T[(sec, k)] = T.get((sec, k), 0) + v
+        keys.append((sec, k)) if (sec, k) not in keys else None
+    failed = {x.split(":")[0] for x in errors}
+    for sec, k, v in ours:
+        if sec in failed or (sec.startswith("المخزون") and "المخزون" in failed) or \
+           (k == "نقطة بيع غير مفوترة" and "نقطة البيع" in failed) or \
+           (sec == "حركة الخزائن في الفترة" and "الخزائن والمصارف" in failed):
+            continue
+        M[(sec, k)] = M.get((sec, k), 0) + v
+        keys.append((sec, k)) if (sec, k) not in keys else None
+    order = ["المبيعات", "أوامر البيع", "المشتريات", "المصاريف", "حركة الخزائن في الفترة", "الخزائن والمصارف", "الأرصدة",
+             "المخزون (كمية)", "المخزون (قيمة)"]
+    keys.sort(key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[1]))
+    rows, bad = [], 0
+    for sec, k in keys:
+        a, b = T.get((sec, k)), M.get((sec, k))
+        diff = (b or 0) - (a or 0)
+        ok = abs(diff) <= max(0.005, abs(a or 0) * 0.000001)
+        info = "للمعلومة" in k
+        if not ok and not info:
+            bad += 1
+        rows.append({"sec": sec, "key": k, "odoo": a, "marsad": b, "diff": diff, "ok": ok or info})
+    return rows, (bad if not err else 0), err, errors
+
+
 @app.get("/projects/{pid}/odoo/recon", response_class=HTMLResponse)
 def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=Depends(get_db), u=Depends(user)):
     """Every figure Marsad shows for an Odoo unit, against Odoo's own totals worked out another way."""
@@ -895,43 +948,26 @@ def odoo_recon(pid: int, request: Request, start: str = "", end: str = "", db=De
     today_ = today()
     e = date.fromisoformat(end) if end else today_
     s = date.fromisoformat(start) if start else e.replace(day=1)
-    err = ""
+    rows, bad, err, errors = odoo_recon_rows(db, p, s, e)
+    return render(request, "odoo_recon.html", _db=db, p=p, rows=rows, bad=bad, start=s, end=e, err=err, errors=errors,
+                  checked=len([r for r in rows if "للمعلومة" not in r["key"]]))
+
+
+@app.get("/projects/{pid}/odoo/quality", response_class=HTMLResponse)
+def odoo_quality_page(pid: int, request: Request, days: int = 7, db=Depends(get_db), u=Depends(user)):
+    """Mistakes in how things are recorded in Odoo (live from Odoo)."""
+    from .connectors import odoo_quality as OQ
+    p = db.get(Project, pid)
+    if not p or p.connector != "odoo":
+        raise HTTPException(404)
+    err, found = "", []
     try:
         oc = odoo.client_for(p)
         oc.login()
-        theirs = odoo.recon(oc, s, e)
-    except Exception as ex:   # the unit's Odoo may be unreachable
-        theirs, err = [], f"ما قدرتش نوصل لأودو: {odoo._fault(ex)}"
-    ours = _marsad_recon(db, pid, s, e)
-    keys = []
-    T, M = {}, {}
-    errors = [f"{k}: {v}" for sec, k, v in theirs if sec == "خطأ"]
-    theirs = [x for x in theirs if x[0] != "خطأ"]
-    skip = {k for k in errors}
-    for sec, k, v in theirs:
-        T[(sec, k)] = T.get((sec, k), 0) + v
-        keys.append((sec, k)) if (sec, k) not in keys else None
-    failed = {e.split(":")[0] for e in errors}
-    sec_of = {"نقطة البيع": "المبيعات", "المخزون": "المخزون"}
-    for sec, k, v in ours:
-        if sec in failed or (sec.startswith("المخزون") and "المخزون" in failed) or \
-           (k == "نقطة بيع غير مفوترة" and "نقطة البيع" in failed):
-            continue
-        M[(sec, k)] = M.get((sec, k), 0) + v
-        keys.append((sec, k)) if (sec, k) not in keys else None
-    order = ["المبيعات", "أوامر البيع", "المشتريات", "المصاريف", "الخزائن والمصارف", "الأرصدة", "المخزون (كمية)", "المخزون (قيمة)"]
-    keys.sort(key=lambda x: (order.index(x[0]) if x[0] in order else 99, x[1]))
-    rows, bad = [], 0
-    for sec, k in keys:
-        a, b = T.get((sec, k)), M.get((sec, k))
-        diff = (b or 0) - (a or 0)
-        ok = abs(diff) <= max(0.5, abs(a or 0) * 0.0001)
-        info = "للمعلومة" in k
-        if not ok and not info:
-            bad += 1
-        rows.append({"sec": sec, "key": k, "odoo": a, "marsad": b, "diff": diff, "ok": ok or info})
-    return render(request, "odoo_recon.html", _db=db, p=p, rows=rows, bad=bad, start=s, end=e, err=err, errors=errors,
-                  checked=len([r for r in rows if "للمعلومة" not in r["key"]]))
+        found = OQ.checks(oc, today(), days=max(1, min(int(days), 90)))
+    except Exception as ex:
+        err = f"ما قدرتش نوصل لأودو: {odoo._fault(ex)}"
+    return render(request, "odoo_quality.html", _db=db, p=p, found=found, err=err, days=days)
 
 
 @app.get("/projects/{pid}/smart", response_class=HTMLResponse)
@@ -1482,7 +1518,7 @@ def _freshness(db, sc):
     tz = ZoneInfo(C.TIMEZONE)
     return {"iso": (oldest.isoformat() + "Z") if oldest else "",
             "hm": oldest.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz).strftime("%H:%M") if oldest else "",
-            "today": sc.end >= today(), "g": sc.group["id"],
+            "today": sc.end >= today(), "g": sc.group["id"], "units": [{"id": p.id, "name": p.name} for p in ps],
             "error": any(p.status == "error" for p in ps)}
 
 
@@ -1719,6 +1755,34 @@ def report_statement(request: Request, g: str = "", party: str = "", start: str 
     from urllib.parse import urlencode
     return render(request, "report_view.html", _db=db, sc=sc, sections=[("كشف حساب", [r])], heading=r["title"], keep=keep,
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
+
+
+ODOO_DOC_MODELS = ["account.move", "account.payment", "sale.order", "stock.picking", "purchase.order", "pos.order", "hr.expense"]
+
+
+@app.get("/reports/odoo")
+def report_odoo_open(g: str = "", doc: str = "", db=Depends(get_db), u=Depends(user)):
+    """Open a document of the report in Odoo itself: finds it by its number in the unit's Odoo and redirects there."""
+    sc = _scope0(db, g, None, None, "month")
+    doc = (doc or "").split(" · ")[0].strip()
+    if doc.endswith(")") and " (" in doc:          # "INV/2026/00035 (S00012)"
+        doc = doc.split(" (")[0].strip()
+    if not sc or not doc:
+        raise HTTPException(404)
+    for p in db.query(Project).filter(Project.id.in_(sc.pids), Project.connector == "odoo"):
+        try:
+            oc = odoo.client_for(p)
+            oc.login()
+            for model in ODOO_DOC_MODELS:
+                if not oc.has_model(model):
+                    continue
+                ids = oc.kw(model, "search", domain=[("name", "=", doc)], limit=1)
+                if ids:
+                    base = (p.conn.get("url") or "").rstrip("/")
+                    return RedirectResponse(f"{base}/odoo/{model}/{ids[0]}", status_code=303)
+        except Exception:
+            continue
+    return HTMLResponse(f"<p dir='rtl' style='font-family:sans-serif;padding:20px'>ما لقيتش المستند «{doc}» في أودو.</p>", status_code=404)
 
 
 @app.get("/reports/voucher", response_class=HTMLResponse)

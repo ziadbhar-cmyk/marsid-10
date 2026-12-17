@@ -1570,7 +1570,8 @@ def _receipt_col(box, extra):
 
 def cash_receipts_accounts(sc, gran=None):
     """Receipts of each day (or period) by the actual box or bank account the money went into,
-    without transfers between our own accounts and opening balances."""
+    without transfers between our own accounts and opening balances; then what was refunded to
+    customers in the same period and the net."""
     gran = gran or sc.gran
     q = sc.base([Fact.date, Fact.branch, Fact.channel, Fact.extra, Fact.amount], "cash").where(Fact.amount > 0)
     if sc.exchange:
@@ -1586,29 +1587,42 @@ def cash_receipts_accounts(sc, gran=None):
         per[k][c] += float(a or 0)
         cnt[k] += 1
         acc_tot[c] += float(a or 0)
+    # money given back to customers (refunds of invoices or deposits), by period
+    qr = sc.base([Fact.date, Fact.branch, Fact.channel, func.coalesce(Fact.amount2, 0)], "cash").where(
+        func.coalesce(Fact.amount2, 0) > 0, Fact.channel == "مردودات مبيعات")
+    if sc.exchange:
+        qr = qr.where(Fact.branch.notin_(sc.exchange))
+    refund = defaultdict(float)
+    for d, box, ch, a in sc.rows(qr):
+        if d:
+            refund[period_key(d, gran)] += float(a or 0)
     accs = [c for c, _ in sorted(acc_tot.items(), key=lambda kv: -kv[1])]
     rows, labels = [], []
     series = {c: [] for c in accs}
     for k in period_keys(sc.start, sc.end, gran):
         vals = [per[k].get(c, 0.0) for c in accs]
         t = sum(vals)
-        if gran == "day" and not t:
+        back = refund.get(k, 0.0)
+        if gran == "day" and not t and not back:
             continue
-        rows.append([period_label(k, gran), cnt[k]] + [v or None for v in vals] + [t])
+        rows.append([period_label(k, gran), cnt[k]] + [v or None for v in vals] + [t, -back if back else None, t - back])
         labels.append(period_label(k, gran))
         for c, v in zip(accs, vals):
             series[c].append(v)
     grand = sum(acc_tot.values())
-    total = ["المجموع", sum(cnt.values())] + [acc_tot[c] for c in accs] + [grand]
-    share = ["النسبة", None] + [pct(acc_tot[c], grand) for c in accs] + [1.0 if grand else None]
+    back_all = sum(refund.values())
+    total = ["المجموع", sum(cnt.values())] + [acc_tot[c] for c in accs] + [grand, -back_all if back_all else None, grand - back_all]
+    share = ["النسبة", None] + [pct(acc_tot[c], grand) for c in accs] + [1.0 if grand else None, None, None]
     title = {"day": "المقبوضات اليومية حسب الخزينة والمصرف", "week": "المقبوضات الأسبوعية حسب الخزينة والمصرف",
              "month": "المقبوضات الشهرية حسب الخزينة والمصرف", "quarter": "المقبوضات ربع السنوية حسب الخزينة والمصرف",
              "year": "المقبوضات السنوية حسب الخزينة والمصرف"}[gran]
     r = rep("cash_receipts_accounts", title,
-            [col("الفترة", "text"), col("الحركات", "int")] + [col(c) for c in accs] + [col("مجموع المقبوضات")],
+            [col("الفترة", "text"), col("الحركات", "int")] + [col(c) for c in accs]
+            + [col("مجموع المقبوضات"), col("ترجيع للزبائن"), col("صافي المقبوضات")],
             rows + ([share] if rows else []), sc, total,
             styles=[""] * len(rows) + ["pct"],
             notes=["كل عمود حساب فعلي دخلت فيه الفلوس: الخزينة أو المصرف، ومع المصرف وسيلة القبض لو المنظومة تسميها (مثل LYPAY / ONEPAY).",
+                   "«ترجيع للزبائن»: فلوس رجعت لزبائن في نفس الفترة (مرتجعات أو عرابين ترجّعت)، و«صافي المقبوضات» بعد خصمها.",
                    "بدون التحويلات بين خزائنكم ومصارفكم والأرصدة الافتتاحية" + ("، وبدون خزائن شركة الصرافة" if sc.exchange else "") + "."],
             chart={"type": "bar", "labels": labels, "series": [{"name": c, "values": series[c]} for c in accs[:8]]})
     return r
