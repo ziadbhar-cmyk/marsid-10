@@ -430,7 +430,7 @@ def pull_cash(o, mp):
                 kind[aid] = "بطاقة" if ("بطاق" in j["name"] or "معاملات" in j["name"] or "card" in j["name"].lower()) else "مصرف"
     aml = "account.move.line"
     f = o.pick(aml, ["move_id", "move_name", "date", "partner_id", "name", "ref", "debit", "credit",
-                     "account_id", "payment_id"])
+                     "account_id", "payment_id", "create_uid"])
     lines = [r for rows in o.read_all(aml, [("account_id", "in", list(accs)), ("parent_state", "=", "posted")], f)
              for r in rows]
     # payments: who paid, how, and which invoices they settle
@@ -479,6 +479,8 @@ def pull_cash(o, mp):
             row["x_وسيلة الدفع في أودو"] = method
         if invoice:
             row["x_فاتورة البيع"] = invoice
+        if m2o(r.get("create_uid")):
+            row["x_المستخدم"] = m2o(r.get("create_uid"))
         out.append(row)
     return out, _stamp(), True
 
@@ -495,13 +497,27 @@ def pull_expenses(o, mp):
         return out, wm, False
     if "parent_state" in fields:
         dom.append(("parent_state", "=", "posted"))
-    f = o.pick(model, ["date", "move_name", "account_id", "name", "debit", "credit"])
+    f = o.pick(model, ["date", "move_name", "account_id", "name", "debit", "credit", "create_uid", "expense_id"])
     try:
-        for rows in o.read_all(model, dom, f):
-            for r in rows:
-                out.append({"uid": f"aml-{r['id']}", "date": r.get("date"), "doc_no": r.get("move_name") or "",
-                            "category": m2o(r.get("account_id")), "description": r.get("name") or "",
-                            "amount": (r.get("debit") or 0) - (r.get("credit") or 0)})
+        lines = [r for rows in o.read_all(model, dom, f) for r in rows]
+        exp = {}
+        if "expense_id" in f and o.has_model("hr.expense"):
+            try:   # an expense from the Expenses app: who entered it and for which employee
+                exp = o.read_ids("hr.expense", [m2o_id(r.get("expense_id")) for r in lines],
+                                 o.pick("hr.expense", ["create_uid", "employee_id"]))
+            except Exception:
+                exp = {}
+        for r in lines:
+            e = exp.get(m2o_id(r.get("expense_id"))) or {}
+            row = {"uid": f"aml-{r['id']}", "date": r.get("date"), "doc_no": r.get("move_name") or "",
+                   "category": m2o(r.get("account_id")), "description": r.get("name") or "",
+                   "amount": (r.get("debit") or 0) - (r.get("credit") or 0)}
+            who = m2o(e.get("create_uid")) or m2o(r.get("create_uid"))
+            if who:
+                row["x_المستخدم"] = who
+            if m2o(e.get("employee_id")):
+                row["x_الموظف"] = m2o(e.get("employee_id"))
+            out.append(row)
     except (xmlrpc.client.Fault, RuntimeError):
         return [], wm, False
     return out, _stamp(), True
