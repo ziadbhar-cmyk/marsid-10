@@ -29,7 +29,7 @@
       <span><b>{{ 'كما في' if asof else 'الفترة' }}</b> {% if asof %}{{ sc.end.strftime('%d/%m/%Y') if sc.end.strftime is defined else sc.end }}{% else %}{{ sc.period_text }}{% endif %}</span>
       {% if not asof and (gran_on or not keep.report) %}<span><b>التجميع</b> {{ GRANS[sc.gran] }}</span>{% endif %}
       {% for k, v in flt or [] %}<span class="rv-f"><b>{{ k }}</b>{% if v and v != '1' %} {{ v }}{% endif %}</span>{% endfor %}
-      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','branch','item','party','qty','cmp','who','user','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
+      {% if section %}<a class="rv-change" href="/reports/view?g={{ sc.group.id }}&section={{ section }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.report %}&sel={{ keep.report }}{% endif %}{% for k in ['account','branch','warehouse','item','party','qty','cmp','who','user','cols','top','nz','sort','dir'] %}{% if keep[k] %}&{{ k }}={{ keep[k]|urlencode }}{% endif %}{% endfor %}"><i class="bi bi-sliders"></i> تغيير الاختيارات</a>{% endif %}
     </div>
     <details class="rv-quick"><summary class="btn btn-sm btn-outline-secondary"><i class="bi bi-calendar-range"></i> الفترة</summary><form class="d-flex gap-1 align-items-center flex-wrap rv-form mt-2" method="get">
       {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
@@ -40,6 +40,36 @@
     </form></details>
   </div>
 </div>
+{% if keep.report in ('items_catalog','stock_items','stock_qty','stock_low','stock_dead','stock_reorder','stock_movement') and not single %}
+<form class="card mb-3" method="get" action="/reports/view" id="stkBar"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-end">
+  <input type="hidden" name="g" value="{{ sc.group.id }}">
+  <input type="hidden" name="report" value="{{ keep.report }}">
+  <input type="hidden" name="start" value="{{ sc.start }}">
+  <input type="hidden" name="end" value="{{ sc.end }}">
+  <input type="hidden" name="gran" value="{{ sc.gran }}">
+  {% for k in ['qty','cols','top','nz','sort','dir'] %}{% if keep[k] %}<input type="hidden" name="{{ k }}" value="{{ keep[k] }}">{% endif %}{% endfor %}
+  <div style="flex:1;min-width:200px"><label class="small text-muted" for="stkItem">بحث عن صنف (الاسم أو الكود)</label>
+    <input id="stkItem" name="item" class="form-control form-control-sm" list="stk-dl-item" autocomplete="off" placeholder="اكتب اسم الصنف أو الكود…" value="{{ keep.get('item','') }}"><datalist id="stk-dl-item"></datalist></div>
+  <div style="min-width:200px"><label class="small text-muted" for="stkWh">المخزن</label>
+    <select id="stkWh" name="warehouse" class="form-select form-select-sm"><option value="">كل المخازن</option>{% if keep.get('warehouse') %}<option value="{{ keep.get('warehouse') }}" selected>{{ keep.get('warehouse') }}</option>{% endif %}</select></div>
+  <button class="btn btn-sm btn-brand" type="submit"><i class="bi bi-search"></i> عرض</button>
+  {% if keep.get('item') or keep.get('warehouse') %}<a class="btn btn-sm btn-outline-secondary" href="/reports/view?g={{ sc.group.id }}&report={{ keep.report }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}">مسح التصفية</a>{% endif %}
+</div></form>
+<script>
+(function(){
+  const g={{ sc.group.id|tojson }}, wh=document.getElementById('stkWh'), cur={{ keep.get('warehouse','')|tojson }};
+  fetch('/reports/options.json?kind=warehouse&g='+encodeURIComponent(g)).then(r=>r.json()).then(a=>{
+    wh.innerHTML='<option value="">كل المخازن</option>'+a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'"'+(x===cur?' selected':'')+'>'+x.replace(/</g,'&lt;')+'</option>').join('');
+  }).catch(()=>{});
+  const inp=document.getElementById('stkItem'), dl=document.getElementById('stk-dl-item'); let t=null;
+  inp.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(()=>{
+    fetch('/reports/options.json?kind=item&g='+encodeURIComponent(g)+'&q='+encodeURIComponent(inp.value)).then(r=>r.json()).then(a=>{
+      dl.innerHTML=a.map(x=>'<option value="'+x.replace(/"/g,'&quot;')+'">').join('');
+    }).catch(()=>{});
+  },250);});
+})();
+</script>
+{% endif %}
 {% for mt, reps in sections %}{% for r in reps %}
 <div class="card mb-3"><div class="card-body">
   {% if not keep.report %}<div class="d-flex justify-content-between flex-wrap gap-2"><h5 class="m-0">{{ r.title }}</h5>
