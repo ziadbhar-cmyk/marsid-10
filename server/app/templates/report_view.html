@@ -40,7 +40,7 @@
     </form></details>
   </div>
 </div>
-{% if keep.report in ('items_catalog','stock_items','stock_qty','stock_low','stock_dead','stock_reorder','stock_movement') and not single %}
+{% if keep.report in ('items_catalog','items_matrix','stock_items','stock_qty','stock_low','stock_dead','stock_reorder','stock_movement') and not single %}
 <form class="card mb-3" method="get" action="/reports/view" id="stkBar"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-end">
   <input type="hidden" name="g" value="{{ sc.group.id }}">
   <input type="hidden" name="report" value="{{ keep.report }}">
@@ -48,12 +48,28 @@
   <input type="hidden" name="end" value="{{ sc.end }}">
   <input type="hidden" name="gran" value="{{ sc.gran }}">
   {% for k in ['qty','cols','top','nz','sort','dir'] %}{% if keep[k] %}<input type="hidden" name="{{ k }}" value="{{ keep[k] }}">{% endif %}{% endfor %}
-  <div style="flex:1;min-width:200px"><label class="small text-muted" for="stkItem">بحث عن صنف (الاسم أو الكود)</label>
+  <div style="flex:1;min-width:190px"><label class="small text-muted" for="stkItem">بحث عن صنف (الاسم أو الكود)</label>
     <input id="stkItem" name="item" class="form-control form-control-sm" list="stk-dl-item" autocomplete="off" placeholder="اكتب اسم الصنف أو الكود…" value="{{ keep.get('item','') }}"><datalist id="stk-dl-item"></datalist></div>
-  <div style="min-width:200px"><label class="small text-muted" for="stkWh">المخزن</label>
+  <div style="min-width:170px"><label class="small text-muted" for="stkWh">المخزن</label>
     <select id="stkWh" name="warehouse" class="form-select form-select-sm"><option value="">كل المخازن</option>{% if keep.get('warehouse') %}<option value="{{ keep.get('warehouse') }}" selected>{{ keep.get('warehouse') }}</option>{% endif %}</select></div>
+  {% if keep.report in ('items_catalog','items_matrix') %}
+  <div style="min-width:140px"><label class="small text-muted" for="stkSt">الحالة</label>
+    <select id="stkSt" name="stk_state" class="form-select form-select-sm">
+      {% for sv, sl in [('','الكل'),('in','متوفر فقط'),('low','كمية قليلة'),('zero','نافد (0)'),('neg','سالب')] %}<option value="{{ sv }}" {{ 'selected' if keep.get('stk_state','') == sv }}>{{ sl }}</option>{% endfor %}
+    </select></div>
+  <div style="width:92px"><label class="small text-muted" for="stkThr">حد التنبيه</label>
+    <input id="stkThr" name="low_thr" type="number" min="0" class="form-control form-control-sm" value="{{ keep.get('low_thr','3') }}"></div>
+  {% endif %}
   <button class="btn btn-sm btn-brand" type="submit"><i class="bi bi-search"></i> عرض</button>
-  {% if keep.get('item') or keep.get('warehouse') %}<a class="btn btn-sm btn-outline-secondary" href="/reports/view?g={{ sc.group.id }}&report={{ keep.report }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}">مسح التصفية</a>{% endif %}
+  {% if keep.get('item') or keep.get('warehouse') or keep.get('stk_state') %}<a class="btn btn-sm btn-outline-secondary" href="/reports/view?g={{ sc.group.id }}&report={{ keep.report }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}">مسح التصفية</a>{% endif %}
+  {% if keep.report in ('items_catalog','items_matrix') %}
+  <div class="w-100 d-flex flex-wrap gap-1 pt-1">
+    {% for sv, sl in [('','الكل'),('in','متوفر'),('low','قليل'),('zero','نافد (0)'),('neg','سالب')] %}
+      <a class="btn btn-sm {{ 'btn-brand' if keep.get('stk_state','') == sv else 'btn-outline-secondary' }}" style="padding:1px 10px;font-size:12px"
+         href="/reports/view?g={{ sc.group.id }}&report={{ keep.report }}&start={{ sc.start }}&end={{ sc.end }}&gran={{ sc.gran }}{% if keep.get('item') %}&item={{ keep.get('item')|urlencode }}{% endif %}{% if keep.get('warehouse') %}&warehouse={{ keep.get('warehouse')|urlencode }}{% endif %}{% if sv %}&stk_state={{ sv }}{% endif %}{% if keep.get('low_thr') %}&low_thr={{ keep.get('low_thr') }}{% endif %}">{{ sl }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div></form>
 <script>
 (function(){
@@ -82,7 +98,7 @@
   <div class="scroll rv-scroll"><table class="tbl">
     <thead style="position:sticky;top:0;background:#fff"><tr>{% for c in r.columns %}<th class="{{ 'num' if c.kind != 'text' }}">{{ c.label }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in r.rows[:1000] %}{% set st = r.styles[loop.index0] if r.styles|length > loop.index0 else '' %}
-      <tr style="{% if st in ('sub','total') %}font-weight:700;background:{{ '#F1F1F4' if st=='total' else '#F6F6F8' }}{% elif st=='head' %}font-weight:700;color:var(--brand){% elif st=='pct' %}color:var(--muted){% elif st=='warn' %}background:#FDECEA;color:#8C1D18{% endif %}">
+      <tr style="{% if st in ('sub','total') %}font-weight:700;background:{{ '#F1F1F4' if st=='total' else '#F6F6F8' }}{% elif st=='head' %}font-weight:700;color:var(--brand){% elif st=='pct' %}color:var(--muted){% elif st=='warn' %}background:#FDECEA;color:#8C1D18{% elif st=='low' %}background:#FFF6E5;color:#7A4B00{% endif %}">
       {% for c in r.columns %}{% set v = row[loop.index0] %}<td class="{{ 'num' if c.kind != 'text' }}">{% if r.key.startswith('vouchers') and loop.first and v %}<a href="/reports/voucher?g={{ sc.group.id }}&doc={{ v|urlencode }}" target="_blank">{{ v }}</a>{% elif r.key in ('cash_accounts','cash_ledger') and c.label == 'الخزينة / المصرف' and v and st not in ('sub','total','head') %}<a href="/reports/view?g={{ sc.group.id }}&report=cash_ledger&account={{ v|urlencode }}&start={{ sc.start }}&end={{ sc.end }}{% if section %}&section={{ section }}{% endif %}" title="كشف حركة الخزينة">{{ v }}</a>{% elif v and st not in ('sub','total','head') and c.label in DOC_LABELS and v != 'رصيد أول المدة' %}<a href="/reports/doc?g={{ sc.group.id }}&doc={{ v|urlencode }}">{{ v }}</a>{% elif v and st not in ('sub','total','head') and c.label in PARTY_LABELS and v not in NO_PARTY %}<a href="/reports/statement?g={{ sc.group.id }}&party={{ v|urlencode }}" title="كشف حساب">{{ v }}</a>{% elif c.label == 'الصنف' and v and st not in ('sub','total','head') %}<a href="/reports/item?g={{ sc.group.id }}&item={{ v|urlencode }}&{{ qs_nog }}">{{ v }}</a>{% else %}{{ fmt(v, 'pct' if (st=='pct' and not loop.first) else c.kind) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
       {% if r.total %}<tr style="font-weight:700;background:#F1F1F4">{% for c in r.columns %}<td class="{{ 'num' if c.kind != 'text' }}">{{ fmt(r.total[loop.index0], c.kind) }}</td>{% endfor %}</tr>{% endif %}
     </tbody></table></div>
@@ -91,10 +107,6 @@
   {% for n in r.notes %}<div class="small text-muted mt-2">• {{ n }}</div>{% endfor %}
 </div></div>
 {% endfor %}{% endfor %}
-{% if keep.report and not single %}<script>
-// prepare the downloadable PDF file in the background while the report is being read
-window.addEventListener('load',()=>setTimeout(()=>{fetch('/reports/export.pdf?{{ qs }}&warm=1').catch(()=>{});},1500));
-</script>{% endif %}
 {% if fresh %}<script>
 (function(){
   var box=document.getElementById('rvFresh'); if(!box) return;
