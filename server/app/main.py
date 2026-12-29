@@ -334,39 +334,101 @@ def _env_fp():
     return hashlib.sha256(("marsad:" + C.ADMIN_PASSWORD).encode()).hexdigest()
 
 
+def _safe_eq(a, b):
+    """Constant-time equality check that works safely for any Unicode/Arabic string."""
+    return secrets.compare_digest(str(a or "").encode("utf-8"), str(b or "").encode("utf-8"))
+
+
+_LOGIN_FAILS = {}  # ip -> [failure timestamps]
+_LOGIN_WINDOW = 600   # 10 minutes
+_LOGIN_MAX_FAILS = 5
+_LOGIN_LOCK = 120     # 2 minutes lockout
+
+
+def _client_ip(request: Request):
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()[:64]
+    return (request.client.host if request.client else "")[:64]
+
+
+def _login_wait_seconds(ip):
+    ts = time.time()
+    recent = [t for t in _LOGIN_FAILS.get(ip, []) if ts - t < _LOGIN_WINDOW]
+    _LOGIN_FAILS[ip] = recent
+    if len(recent) >= _LOGIN_MAX_FAILS:
+        rem = int(_LOGIN_LOCK - (ts - recent[-1]))
+        if rem > 0:
+            return rem
+    return 0
+
+
+def _audit(db, action, user_name="", detail="", ip=""):
+    """Append a lightweight event to the persistent audit log (capped at 250 entries)."""
+    try:
+        tz = ZoneInfo(C.TIMEZONE)
+        at = datetime.now(tz).strftime("%Y-%m-%d %H:%M")
+        raw = get_setting(db, "audit_log", "[]") or "[]"
+        entries = json.loads(raw)
+        if not isinstance(entries, list):
+            entries = []
+        entries.insert(0, {"at": at, "user": str(user_name or "—")[:80], "action": str(action)[:80],
+                           "detail": str(detail or "")[:240], "ip": str(ip or "")[:64]})
+        set_setting(db, "audit_log", json.dumps(entries[:250], ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def load_audit(db, limit=100):
+    try:
+        entries = json.loads(get_setting(db, "audit_log", "[]") or "[]")
+        return entries[:limit] if isinstance(entries, list) else []
+    except Exception:
+        return []
+
+
 def owner_pw_ok(db, password):
     """The owner's password: the one set from the users page (kept hashed), else the server's setting."""
     h = get_setting(db, "owner_pw", "") or ""
     # changing ADMIN_PASSWORD on the server resets it: the saved one only counts while the server's is unchanged
     if h and get_setting(db, "owner_pw_env", "") == _env_fp():
         return pw_ok(password, h)
-    return secrets.compare_digest(password, C.ADMIN_PASSWORD)
+    return _safe_eq(password, C.ADMIN_PASSWORD)
 
 
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
+    ip = _client_ip(request)
+    wait = _login_wait_seconds(ip)
+    if wait > 0:
+        return render(request, "login.html", next=next,
+                      error=f"تم إيقاف المحاولات مؤقتاً لكثرة المحاولات الخاطئة. انتظر {wait} ثانية وحاول مجدداً.")
+    uname = username.strip()
     db0 = SessionLocal()
     try:
-        owner_ok = secrets.compare_digest(username.strip(), C.ADMIN_USER) and owner_pw_ok(db0, password)
+        owner_ok = _safe_eq(uname, C.ADMIN_USER) and owner_pw_ok(db0, password)
+        if owner_ok:
+            _LOGIN_FAILS.pop(ip, None)
+            _audit(db0, "دخول مدير", uname, "تسجيل دخول ناجح", ip)
+            request.session.clear()
+            request.session["user"] = uname
+            request.session["role"] = "owner"
+            return RedirectResponse(next if next.startswith("/") else "/", status_code=303)
+        me = [x for x in load_users(db0) if x.get("username") == uname and x.get("active", True)]
+        me = me[0] if me else None
+        if me and pw_ok(password, me.get("pw", "")):
+            _LOGIN_FAILS.pop(ip, None)
+            _audit(db0, "دخول مستخدم", me["username"], "تسجيل دخول مراجع", ip)
+            request.session.clear()
+            request.session["user"] = me["username"]
+            request.session["role"] = "viewer"
+            return RedirectResponse("/", status_code=303)
+        _LOGIN_FAILS.setdefault(ip, []).append(time.time())
+        if len(_LOGIN_FAILS[ip]) >= _LOGIN_MAX_FAILS:
+            _audit(db0, "محاولات دخول خاطئة", uname, f"قفل مؤقت ({_LOGIN_MAX_FAILS} محاولات)", ip)
     finally:
         db0.close()
-    if owner_ok:
-        request.session.clear()
-        request.session["user"] = username
-        request.session["role"] = "owner"
-        return RedirectResponse(next if next.startswith("/") else "/", status_code=303)
-    db = SessionLocal()
-    try:
-        me = [x for x in load_users(db) if x.get("username") == username.strip() and x.get("active", True)]
-        me = me[0] if me else None
-    finally:
-        db.close()
-    if me and pw_ok(password, me.get("pw", "")):
-        request.session.clear()
-        request.session["user"] = me["username"]
-        request.session["role"] = "viewer"
-        return RedirectResponse("/", status_code=303)
-    return render(request, "login.html", next=next, error="اسم المستخدم أو كلمة المرور غير صحيحة")
+    return render(request, "login.html", next=next, error="اسم المستخدم أو كلمة المرور غير صحيحة (تأكد من عدم وجود مسافات زائدة)")
 
 
 @app.get("/settings/users", response_class=HTMLResponse)
@@ -449,6 +511,8 @@ async def users_save(request: Request, db=Depends(get_db), u=Depends(user)):
     elif me and act == "delete":
         users = [x for x in users if x["username"] != name]; msg = f"تم حذف {name}."
     save_users(db, users)
+    if msg and act in ("add", "password", "owner_password", "toggle", "delete"):
+        _audit(db, "إدارة مستخدمين", request.session.get("user", ""), f"{act}: {name or 'owner'} — {msg}", _client_ip(request))
     from urllib.parse import quote as _q
     return RedirectResponse("/settings/users?msg=" + _q(msg), status_code=303)
 
@@ -1221,6 +1285,7 @@ async def import_do(pid: int, fid: str, request: Request, db=Depends(get_db), u=
         p.connector = "excel"
     db.commit()
     log(db, pid, dataset, n, True, f"استيراد ملف {fid}")
+    _audit(db, "استيراد Excel", request.session.get("user", ""), f"{p.name} · {dataset} · {n} سطر" + (" (تحديث مخزن محدد)" if replace_wh else ""), _client_ip(request))
     try:
         path.unlink()
     except Exception:
@@ -1400,9 +1465,9 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "exchange": exchange, "manual": []}
 
 
-FKEYS = ("account", "branch", "warehouse", "item", "party", "qty", "cmp", "who", "user", "cols", "top", "nz", "sort", "dir")
+FKEYS = ("account", "branch", "warehouse", "stk_state", "low_thr", "item", "party", "qty", "cmp", "who", "user", "cols", "top", "nz", "sort", "dir")
 FILTERS = contextvars.ContextVar("report_filters", default={})
-FLABEL = {"account": "الخزينة", "branch": "الفرع", "warehouse": "المخزن", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "who": "حسب اللي أدخل العملية", "user": "المستخدم", "cols": "أعمدة مختارة",
+FLABEL = {"account": "الخزينة", "branch": "الفرع", "warehouse": "المخزن", "stk_state": "حالة المخزون", "low_thr": "حد التنبيه", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "who": "حسب اللي أدخل العملية", "user": "المستخدم", "cols": "أعمدة مختارة",
           "top": "أول", "nz": "بدون الصفوف الصفرية", "sort": "مرتب", "dir": ""}
 
 
@@ -1421,6 +1486,9 @@ def _flt_chips(f):
             out.append((f"أول {v} صف", "1"))
         elif k == "sort":
             out.append(("مرتب " + ("تصاعدي" if f.get("dir") == "asc" else "تنازلي"), "1"))
+        elif k == "stk_state":
+            names = {"in": "متوفر فقط", "low": "كمية قليلة", "zero": "نافد (0)", "neg": "سالب"}
+            out.append(("حالة المخزون", names.get(v, v)))
         else:
             out.append((FLABEL.get(k, k), v))
     return out
@@ -1729,7 +1797,7 @@ def report_columns(request: Request, g: str = "", report: str = "", start: str =
     from fastapi.responses import JSONResponse
     if report not in R.REPORTS:
         return JSONResponse({"cols": []})
-    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "warehouse", "item", "party", "qty", "cmp", "who", "user")}
+    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "warehouse", "stk_state", "low_thr", "item", "party", "qty", "cmp", "who", "user")}
     key = (g, report, start, end, gran, tuple(sorted(f.items())), ING.DATA_VERSION["v"])
     if key not in _COLS:
         sc = _scope(db, g, start, end, gran, f=f)
@@ -1875,6 +1943,7 @@ def report_xlsx(request: Request, g: str = "", module: str = "", report: str = "
     sections = _sections_from_request(sc, module, report, mods)
     title = _doc_title(module, report, not module and not report)
     data = to_xlsx(sections, sc, title)
+    _audit(db, "تصدير Excel", request.session.get("user", ""), f"{sc.name} · {title}", _client_ip(request))
     mt, hdr = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", {"Content-Disposition": _fname(sc, title, "xlsx")}
     CACHE.put(ck, data, mt, hdr)
     return Response(data, media_type=mt, headers=hdr)
@@ -1895,6 +1964,7 @@ def report_docx(request: Request, g: str = "", module: str = "", report: str = "
     sections = _sections_from_request(sc, module, report, request.query_params.getlist("m"))
     title = _doc_title(module, report, not module and not report)
     data = to_docx(sections, sc, title)
+    _audit(db, "تصدير Word", request.session.get("user", ""), f"{sc.name} · {title}", _client_ip(request))
     mt = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     hdr = {"Content-Disposition": _fname(sc, title, "docx")}
     CACHE.put(ck, data, mt, hdr)
@@ -1906,7 +1976,7 @@ def report_docx(request: Request, g: str = "", module: str = "", report: str = "
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, msg: str = "", db=Depends(get_db), u=Depends(user)):
     s = {k: get_setting(db, k) for k in ("telegram_token", "telegram_chat", "report_hour")}
-    return render(request, "settings.html", _db=db, s=s, msg=msg, preview=build_summary(db))
+    return render(request, "settings.html", _db=db, s=s, msg=msg, preview=build_summary(db), audit=load_audit(db, 100))
 
 
 @app.post("/settings")

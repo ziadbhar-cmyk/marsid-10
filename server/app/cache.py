@@ -4,6 +4,7 @@ A report is computed once and served again until new data arrives (ingest bumps
 DATA_VERSION on every change) or the day changes. PDFs are built in a background
 thread, one at a time, so a heavy export never blocks the site or hits a timeout.
 """
+import gc
 import threading
 import time
 import traceback
@@ -12,12 +13,25 @@ from collections import OrderedDict
 from .ingest import DATA_VERSION
 from .metrics import today
 
-MAX_BYTES = 80 * 1024 * 1024
+# Keep in-memory cache modest so free 512MB containers (e.g. Render) never OOM during PDF builds
+MAX_BYTES = 25 * 1024 * 1024
 _store = OrderedDict()          # key -> (bytes, media_type, headers)
 _size = {"n": 0}
 _lock = threading.Lock()
 _pdf_lock = threading.Lock()
 JOBS = {}                       # key -> {"state": running|error, "t": started, "err": str}
+
+
+def free_memory(keep_bytes=5 * 1024 * 1024):
+    """Trim oldest cached responses and release unused memo entries before heavy PDF generation."""
+    with _lock:
+        while _size["n"] > keep_bytes and _store:
+            _, (b, _, _) = _store.popitem(last=False)
+            _size["n"] -= len(b)
+        if len(_memo) > 80:
+            while len(_memo) > 80:
+                _memo.popitem(last=False)
+    gc.collect()
 
 
 def sig_for(request, kind):
@@ -75,6 +89,7 @@ def run_job(sig, key, fn):
     def work():
         try:
             with _pdf_lock:
+                free_memory()
                 body, mt, hdr = fn()
             put(key, body, mt, hdr)
             for old in [k for k, v in DONE.items() if time.time() - v[0] > FRESH_SECONDS]:
@@ -84,13 +99,15 @@ def run_job(sig, key, fn):
         except Exception as e:
             traceback.print_exc()
             JOBS[sig] = {"state": "error", "t": time.time(), "err": str(e)[:300]}
+        finally:
+            gc.collect()
 
     threading.Thread(target=work, daemon=True).start()
 
 
 # ------------------------------------------------------------------ python objects (dashboards)
 _memo = OrderedDict()
-MEMO_MAX = 300
+MEMO_MAX = 120
 
 
 def memo(key, fn):
