@@ -111,8 +111,10 @@ class Scope:
             q = q.where(Fact.branch == f["account"])
         if f.get("branch") and ds in ("sales", "purchases"):
             q = q.where(Fact.branch == f["branch"])
+        if f.get("warehouse") and ds in ("stock", "stock_moves"):
+            q = q.where(Fact.branch == f["warehouse"])
         if f.get("item") and ds in ("sales", "purchases", "stock", "stock_moves"):
-            q = q.where(or_(Fact.item.ilike(f"%{f['item']}%"), Fact.code == f["item"]))
+            q = q.where(or_(Fact.item.ilike(f"%{f['item']}%"), Fact.code.ilike(f"%{f['item']}%")))
         if f.get("party") and ds in ("sales", "purchases", "cash", "balances", "adjustments"):
             q = q.where(Fact.party.ilike(f"%{f['party']}%"))
         return q
@@ -819,6 +821,75 @@ def stock_units(sc):
                subtitle=as_of_text(sc), notes=_stock_note(sc))
 
 
+def _item_codes(sc, items=None):
+    """Best known item code per item name (prefers stock, then sales, then purchases)."""
+    out = {}
+    items_set = list({x for x in (items or []) if x}) if items is not None else None
+    for ds in ("stock", "sales", "purchases"):
+        if items_set is not None and len(items_set) == 0:
+            break
+        q = select(Fact.item, func.max(Fact.code)).where(
+            Fact.project_id.in_(sc.pids), Fact.dataset == ds,
+            Fact.item.isnot(None), Fact.item != "",
+            Fact.code.isnot(None), Fact.code != ""
+        )
+        if items_set is not None and len(items_set) <= 800:
+            q = q.where(Fact.item.in_(items_set))
+        q = q.group_by(Fact.item)
+        for it, cd in sc.rows(q):
+            if it and cd and it not in out:
+                out[it] = cd
+    return out
+
+
+def items_catalog(sc, limit=3000):
+    """Item catalog showing code, name, unit, warehouse, quantity, and cost value.
+    Supports filtering by warehouse and searching by item name or code."""
+    raw = list(stock_rows(sc))
+    seen_items = {r[2] for r in raw}
+    codes = _item_codes(sc, seen_items if len(seen_items) <= 800 else None)
+    term = (sc.f.get("item") or "").strip()
+    if term:
+        like = f"%{term}%"
+        found = {}
+        for ds in ("stock", "sales", "purchases"):
+            q = select(Fact.project_id, Fact.item, func.max(Fact.code)).where(
+                Fact.project_id.in_(sc.pids), Fact.dataset == ds,
+                Fact.item.isnot(None), Fact.item != "",
+                or_(Fact.item.ilike(like), Fact.code.ilike(like))
+            ).group_by(Fact.project_id, Fact.item).limit(150)
+            for pid, it, cd in sc.rows(q):
+                if it.startswith("مصاريف:"):
+                    continue
+                if cd and it not in codes:
+                    codes[it] = cd
+                found.setdefault(it, pid)
+        missing_wh = "غير متوفر في هذا المخزن" if sc.f.get("warehouse") else "— (رصيد صفر)"
+        for it, pid in found.items():
+            if it not in seen_items:
+                raw.append((pid, missing_wh, it, 0.0, 0.0))
+                seen_items.add(it)
+    raw.sort(key=lambda r: (str(r[2] or ""), str(sc.unit.get(r[0], "")), str(r[1] or "")))
+    rows = [
+        [i, codes.get(it, ""), it, sc.unit.get(pid, ""), wh or "—", q_, v, (pct(v, q_) if q_ else None)]
+        for i, (pid, wh, it, q_, v) in enumerate(raw[:limit], 1)
+    ]
+    warehouses = {r[1] for r in raw if r[1] and r[1] not in ("—", "— (رصيد صفر)", "غير متوفر في هذا المخزن")}
+    notes = _stock_note(sc) + [
+        f"عدد الأصناف الفريدة: {len(seen_items)} صنف · عدد المخازن الظاهرة: {len(warehouses)}.",
+        "اضغط على اسم أي صنف لعرض بطاقته الكاملة وبياناته وتفاصيل كميته في كل مخزن.",
+    ]
+    if len(raw) > limit:
+        notes.append(f"معروض أول {limit} سطر من {len(raw)}. استخدم البحث بالصنف أو اختيار المخزن لتضييق النتيجة.")
+    return rep("items_catalog", "تقرير الأصناف (الاسم والكود والمخزن)",
+               [col("#", "int"), col("الكود", "text"), col("الصنف", "text"), col("المنظومة", "text"),
+                col("المخزن", "text"), col("الكمية", "int"), col("القيمة بالتكلفة"), col("تكلفة الوحدة")],
+               rows, sc,
+               ["", "", f"{len(seen_items)} صنف ({len(raw)} سطر)", "", "", sum(r[3] for r in raw), sum(r[4] for r in raw), None],
+               subtitle=as_of_text(sc) + (" · المخزن: " + sc.f["warehouse"] if sc.f.get("warehouse") else " · كل المخازن"),
+               notes=notes)
+
+
 def stock_items(sc, limit=1000):
     data = sorted(stock_rows(sc), key=lambda r: -r[4])
     rows = [[i, it, sc.unit.get(pid, ""), wh or "—", q_, v, pct(v, q_)] for i, (pid, wh, it, q_, v) in enumerate(data[:limit], 1)]
@@ -960,6 +1031,48 @@ def stock_movement(sc, limit=1500):
                rows, sc, tot[:9], notes=["الوارد: مشتريات ومرتجعات بيع وتسويات جرد. الصادر: مبيعات ومرتجعات شراء وتالف."])
 
 
+def _item_stock_by_wh(sc, item, at=None):
+    """[(pid, warehouse, qty, value)] for one item across ALL warehouses in sc.pids."""
+    at = at or sc.end
+    cur = {}
+    q = select(Fact.project_id, Fact.branch, Fact.qty, Fact.amount).where(
+        Fact.project_id.in_(sc.pids), Fact.dataset == "stock", Fact.item == item
+    )
+    for pid, wh, q_, v in sc.rows(q):
+        k = (pid, wh or "")
+        a = cur.setdefault(k, [0.0, 0.0])
+        a[0] += float(q_ or 0)
+        a[1] += float(v or 0)
+    if at < today():
+        qm = select(Fact.project_id, Fact.branch, func.sum(Fact.qty), func.sum(Fact.amount)).where(
+            Fact.project_id.in_(sc.pids), Fact.dataset == "stock_moves", Fact.item == item,
+            Fact.date >= at + timedelta(days=1), Fact.date <= date(2999, 12, 31)
+        ).group_by(Fact.project_id, Fact.branch)
+        for pid, wh, mq, mv in sc.rows(qm):
+            k = (pid, wh or "")
+            a = cur.setdefault(k, [0.0, 0.0])
+            unit = (a[1] / a[0]) if a[0] else ((float(mv or 0) / float(mq)) if mq else 0.0)
+            a[0] -= float(mq or 0)
+            a[1] = a[0] * unit
+    return [(k[0], k[1], v[0], v[1]) for k, v in cur.items() if abs(v[0]) > 1e-9]
+
+
+def item_warehouses(sc, item):
+    """Breakdown of one item's balance across all warehouses."""
+    data = sorted(_item_stock_by_wh(sc, item), key=lambda r: -r[2])
+    info = item_info(sc, item)
+    rows = [[sc.unit.get(pid, ""), wh or "—", q_, v, (pct(v, q_) if q_ else None)] for pid, wh, q_, v in data]
+    r = rep("item_warehouses", f"أرصدة الصنف في المخازن: {item}",
+            [col("المنظومة", "text"), col("المخزن", "text"), col("الكمية", "int"),
+             col("القيمة بالتكلفة"), col("تكلفة الوحدة")],
+            rows, sc,
+            ["الإجمالي", f"{len(rows)} مخزن", sum(x[2] for x in data), sum(x[3] for x in data), None],
+            subtitle=as_of_text(sc),
+            notes=_stock_note(sc) + ([] if rows else ["لا يوجد رصيد متوفر حالياً لهذا الصنف في المخازن المسجلة."]))
+    r["info"] = info
+    return r
+
+
 def item_card(sc, item):
     """Movement card for one item with running balance."""
     q = (sc.base([Fact.date, Fact.doc, Fact.channel, Fact.branch, Fact.qty, Fact.amount], "stock_moves")
@@ -984,20 +1097,21 @@ def item_info(sc, item):
     info = {}
     for ds in ("stock", "sales", "purchases"):
         q = (select(Fact.code, Fact.extra).where(Fact.project_id.in_(sc.pids), Fact.dataset == ds, Fact.item == item)
-             .order_by(Fact.date.desc().nullslast(), Fact.id.desc()).limit(1))
+             .order_by(Fact.date.desc().nullslast(), Fact.id.desc()).limit(20))
         for code, extra in sc.rows(q):
             if code:
                 info.setdefault("الكود", code)
             try:
                 for k, v in json.loads(extra or "{}").items():
                     if k not in HEADER_KEYS and v not in (None, ""):
-                        info[k] = v
+                        info.setdefault(k, v)
             except ValueError:
                 pass
-    stock = [x for x in stock_rows(sc) if x[2] == item]
+    stock = _item_stock_by_wh(sc, item)
     if stock:
-        info["الرصيد الحالي"] = f"{sum(x[3] for x in stock):,.0f}"
-        info["قيمة الرصيد بالتكلفة"] = f"{sum(x[4] for x in stock):,.0f}"
+        info["الرصيد الحالي"] = f"{sum(x[2] for x in stock):,.0f}"
+        info["عدد المخازن"] = str(len(stock))
+        info["قيمة الرصيد بالتكلفة"] = f"{sum(x[3] for x in stock):,.0f}"
     for k in ("متوسط التكلفة الحالي", "آخر تكلفة"):
         if isinstance(info.get(k), (int, float)):
             info[k] = f"{info[k]:,.3f}"
@@ -2388,6 +2502,7 @@ MODULES = OrderedDict([
         ("sales_status", "المبيعات حسب حالة الفاتورة (أودو)", lambda sc: sales_status(sc)),
     ]}),
     ("stock", {"title": "المخزون", "group": "op", "reports": [
+        ("items_catalog", "تقرير الأصناف (الاسم والكود والمخزن)", lambda sc: items_catalog(sc)),
         ("stock_units", "الأرصدة حسب الوحدة", lambda sc: stock_units(sc)),
         ("stock_items", "أرصدة الأصناف", lambda sc: stock_items(sc)),
         ("stock_qty", "أرصدة الأصناف بالكميات", lambda sc: stock_qty(sc)),
@@ -2461,7 +2576,7 @@ REPORTS = {k: (mod, title, fn) for mod, m in MODULES.items() for k, title, fn in
 FULL_ORDER = ["income", "cashflow", "balance", "sales", "stock", "purchases", "cash", "receivables", "payables", "internal", "adjustments", "expenses"]
 
 
-FULL_SKIP = {"control_below_cost", "control_no_cost", "control_big_adj", "stock_reorder", "invoice_track", "sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "stock_items", "stock_low", "stock_movement",
+FULL_SKIP = {"control_below_cost", "control_no_cost", "control_big_adj", "stock_reorder", "invoice_track", "sales_invoices", "purchases_invoices", "purchases_expenses", "adjustments", "sales_month", "sales_week", "sales_day", "sales_returns", "items_catalog", "stock_items", "stock_low", "stock_movement",
              "vouchers_in", "vouchers_out", "transfers"}
 
 
@@ -2848,7 +2963,7 @@ MODULE_SECTION = {m: k for k, v in SECTIONS.items() for m in v["modules"]}
 SECTION_MENU = {
     "sales": [("الفواتير", "sales_invoices"), ("الأصناف", "sales_items"), ("الكميات", "sales_qty"), ("الزبائن", "sales_customers"), ("حسب الفترة", "sales_month"), ("الفروع", "sales_branches"), ("البائعين", "sales_sellers"), ("طريقة الدفع", "sales_payment"), ("حالة الفاتورة", "sales_status")],
     "purchases": [("فواتير الشراء", "purchases_invoices"), ("الموردين", "purchases_suppliers"), ("الأصناف", "purchases_items"), ("المصاريف", "purchases_expenses"), ("العملات", "purchases_currency")],
-    "stock": [("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
+    "stock": [("الأصناف", "items_catalog"), ("الأرصدة", "stock_items"), ("الكميات", "stock_qty"), ("الراكدة", "stock_dead"), ("الطلبية", "stock_reorder"), ("الحركة", "stock_movement")],
     "accounts": [("أرصدة الزبائن", "receivables"), ("أعمار الديون", "aging"), ("الموردين", "payables"), ("الحساب الجاري", "internal_account"), ("إيصالات التعديل", "adjustments")],
     "cash": [("حركة خزينة", "cash_ledger"), ("أرصدة الخزائن", "cash_accounts"), ("القبض", "vouchers_in"), ("الصرف", "vouchers_out"), ("حسب طريقة الدفع", "cash_payment"), ("القبض حسب الحساب", "cash_receipts_accounts"), ("المقبوضات حسب المستخدم", "cash_in_users"), ("المصروفات حسب المستخدم", "expenses_users"), ("المصاريف", "expenses")],
     "fin": [("الدخل", "income"), ("التدفق النقدي", "cashflow"), ("المركز المالي", "balance")],
@@ -2882,7 +2997,7 @@ def section_of(path, qp):
     return ""
 
 # reports that show a position "as of" a date; the start date does not matter for them
-ASOF = {"stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
+ASOF = {"items_catalog", "stock_qty", "stock_units", "stock_items", "stock_low", "stock_dead", "stock_reorder", "aging", "receivables", "payables",
         "cash_accounts", "balance", "internal_account", "control_negative", "control_no_cost"}
 # reports that need a time breakdown (day / week / month)
 NEEDS_GRAN = {"sales_payment", "cash_payment", "cash_in_users", "expenses_users", "cash_receipts_accounts", "sales_month", "sales_week", "sales_day", "purchases_period", "cash_period", "internal_period", "income", "cashflow"}
@@ -2905,6 +3020,7 @@ REPORT_DESC = {
     "sales_week": "المبيعات أسبوع بأسبوع",
     "sales_day": "المبيعات يوم بيوم",
     "sales_returns": "مرتجعات المبيعات",
+    "items_catalog": "كل صنف مع الكود والكمية والمخزن والتكلفة — ابحث بالاسم أو الكود وصفِّ حسب المخزن وصدّر التقرير",
     "stock_units": "قيمة المخزون في كل وحدة",
     "stock_items": "رصيد كل صنف وقيمته بالتكلفة",
     "stock_low": "الأصناف اللي قربت تخلص",
@@ -2934,7 +3050,7 @@ REPORT_DESC = {
 
 # which filters make sense for each module
 MODULE_FILTERS = {
-    "sales": ["branch", "item", "party", "qty"], "purchases": ["branch", "item", "party", "qty"], "stock": ["item", "qty"],
+    "sales": ["branch", "item", "party", "qty"], "purchases": ["branch", "item", "party", "qty"], "stock": ["warehouse", "item", "qty"],
     "cash": ["account", "party"], "receivables": ["party"], "payables": ["party"], "adjustments": ["party"],
     "internal": [], "controls": ["item"], "income": ["cmp"], "cashflow": ["cmp"], "balance": ["cmp"], "expenses": [],
 }

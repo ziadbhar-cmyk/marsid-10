@@ -18,6 +18,7 @@ HINTS = {
     "supplier": ["مورد", "supplier", "vendor"],
     "party": ["اسم", "الحساب", "name", "party", "عميل", "مورد"],
     "party_type": ["نوع", "type"],
+    "item_code": ["كود", "رمز", "code", "sku", "باركود", "barcode"],
     "item": ["صنف", "مادة", "منتج", "item", "product", "البيان"],
     "product": ["منتج", "صنف", "product"],
     "qty": ["كمية", "عدد", "qty", "quantity"],

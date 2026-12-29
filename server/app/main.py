@@ -641,7 +641,7 @@ def _search(db, g, q, limit=30):
         url = f"/reports/voucher?g={quote(g)}&doc={quote(doc)}" if ds == "cash" else f"/reports/doc?g={quote(g)}&doc={quote(doc)}&ds={ds}"
         out.append({"kind": names[ds], "title": doc, "sub": " · ".join(x for x in [party or "", d.strftime("%d/%m/%Y") if d else ""] if x), "url": url})
     rows = db.execute(select(Fact.item, func.max(Fact.code)).where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(["stock", "sales", "purchases"]),
-                                                                   or_(Fact.item.ilike(like), Fact.code == q), Fact.item != "")
+                                                                   or_(Fact.item.ilike(like), Fact.code.ilike(like)), Fact.item != "")
                       .group_by(Fact.item).order_by(func.count(Fact.id).desc()).limit(10)).all()
     for item, code in rows:
         if item.startswith("مصاريف:"):
@@ -1208,7 +1208,13 @@ async def import_do(pid: int, fid: str, request: Request, db=Depends(get_db), u=
     for d in data:
         if not any(d.get(k) for k in DATASETS[dataset]["key"] if k != "line"):
             d["uid"] = f"{prefix}-{d['line']}"
-    replace = form.get("replace") == "1" or DATASETS[dataset]["kind"] == "snapshot"
+    replace_wh = dataset == "stock" and form.get("replace_wh") == "1"
+    replace = (form.get("replace") == "1" or DATASETS[dataset]["kind"] == "snapshot") and not replace_wh
+    if replace_wh:
+        whs = sorted({str(d.get("warehouse") or "").strip() for d in data if str(d.get("warehouse") or "").strip()})
+        if whs:
+            from sqlalchemy import delete as _delete
+            db.execute(_delete(Fact).where(Fact.project_id == pid, Fact.dataset == "stock", Fact.branch.in_(whs)))
     n = upsert(db, pid, dataset, data, replace=replace)
     p.last_sync_at, p.status = now(), "connected"
     if p.connector != "agent" and p.connector != "odoo":
@@ -1394,9 +1400,9 @@ def _project_group(db, g):
     return {"id": f"p{p.id}", "name": p.name, "projects": [p.id], "internal": internal, "exchange": exchange, "manual": []}
 
 
-FKEYS = ("account", "branch", "item", "party", "qty", "cmp", "who", "user", "cols", "top", "nz", "sort", "dir")
+FKEYS = ("account", "branch", "warehouse", "item", "party", "qty", "cmp", "who", "user", "cols", "top", "nz", "sort", "dir")
 FILTERS = contextvars.ContextVar("report_filters", default={})
-FLABEL = {"account": "الخزينة", "branch": "الفرع", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "who": "حسب اللي أدخل العملية", "user": "المستخدم", "cols": "أعمدة مختارة",
+FLABEL = {"account": "الخزينة", "branch": "الفرع", "warehouse": "المخزن", "item": "الصنف", "party": "الجهة", "qty": "كميات فقط", "cmp": "مقارنة مع الفترة السابقة", "who": "حسب اللي أدخل العملية", "user": "المستخدم", "cols": "أعمدة مختارة",
           "top": "أول", "nz": "بدون الصفوف الصفرية", "sort": "مرتب", "dir": ""}
 
 
@@ -1685,10 +1691,21 @@ def report_item(request: Request, g: str = "", item: str = "", start: str = "", 
     sc = _scope(db, g, start, end, gran)
     if not sc or not item:
         raise HTTPException(404)
-    r = R.item_card(sc, item)
+    # resolve by exact name first, otherwise by exact/partial item code
+    exists = db.execute(select(Fact.id).where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(["stock", "sales", "purchases", "stock_moves"]), Fact.item == item).limit(1)).scalar()
+    if not exists:
+        hit = db.execute(select(Fact.item).where(Fact.project_id.in_(sc.pids), Fact.dataset.in_(["stock", "sales", "purchases"]),
+                                                 or_(Fact.code == item, Fact.code.ilike(f"%{item}%")), Fact.item != "").limit(1)).scalar()
+        if hit:
+            item = hit
+    wh_rep = R.item_warehouses(sc, item)
+    mv_rep = R.item_card(sc, item)
+    mv_rep["info"] = None  # info chips already shown above the warehouses table
     keep = {"g": sc.group["id"], "item": item}
     from urllib.parse import urlencode
-    return render(request, "report_view.html", _db=db, sc=sc, sections=[("المخزون", [r])], heading=r["title"], keep=keep,
+    return render(request, "report_view.html", _db=db, sc=sc,
+                  sections=[("بيانات الصنف والمخازن", [wh_rep, mv_rep])],
+                  heading=f"بيانات الصنف: {item}", keep=keep,
                   qs=urlencode(keep) + "&" + _qs(sc), qs_nog=_qs(sc), single=True)
 
 
@@ -1712,7 +1729,7 @@ def report_columns(request: Request, g: str = "", report: str = "", start: str =
     from fastapi.responses import JSONResponse
     if report not in R.REPORTS:
         return JSONResponse({"cols": []})
-    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "item", "party", "qty", "cmp", "who", "user")}
+    f = {k: v for k, v in FILTERS.get().items() if k in ("account", "branch", "warehouse", "item", "party", "qty", "cmp", "who", "user")}
     key = (g, report, start, end, gran, tuple(sorted(f.items())), ING.DATA_VERSION["v"])
     if key not in _COLS:
         sc = _scope(db, g, start, end, gran, f=f)
@@ -1740,20 +1757,22 @@ def report_options(g: str = "", kind: str = "item", q: str = "", db=Depends(get_
         for (ex,) in db.execute(q_).all():
             names.add(R._user_of(ex))
         return JSONResponse(sorted(n for n in names if n != "غير محدد"))
-    col_ = Fact.branch if kind in ("account", "branch") else Fact.item if kind == "item" else Fact.party
+    col_ = Fact.branch if kind in ("account", "branch", "warehouse") else Fact.item if kind == "item" else Fact.party
     base = select(col_).where(Fact.project_id.in_(sc.pids))
     if kind == "account":
         base = base.where(Fact.dataset == "cash")
     elif kind == "branch":
         base = base.where(Fact.dataset.in_(["sales", "purchases"]))
+    elif kind == "warehouse":
+        base = base.where(Fact.dataset.in_(["stock", "stock_moves"]))
     elif kind == "item":
         base = base.where(Fact.dataset.in_(["sales", "purchases", "stock"]))
     else:
         base = base.where(Fact.dataset.in_(["sales", "purchases", "cash", "balances"]))
     base = base.where(col_.isnot(None), col_ != "")
     if q.strip():
-        base = base.where(or_(col_.ilike(f"%{q.strip()}%"), Fact.code == q.strip()) if kind == "item" else col_.ilike(f"%{q.strip()}%"))
-    vals = [r[0] for r in db.execute(base.distinct().order_by(col_).limit(300 if kind in ("account", "branch") else 40)).all()]
+        base = base.where(or_(col_.ilike(f"%{q.strip()}%"), Fact.code.ilike(f"%{q.strip()}%")) if kind == "item" else col_.ilike(f"%{q.strip()}%"))
+    vals = [r[0] for r in db.execute(base.distinct().order_by(col_).limit(300 if kind in ("account", "branch", "warehouse") else 40)).all()]
     return JSONResponse(vals)
 
 
